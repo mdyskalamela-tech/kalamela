@@ -613,3 +613,13 @@ a.btn{text-decoration:none}
 .fee-tbl td,.fee-tbl th{padding:4px 8px}
 .fee-tbl .fee-sub td{border-top:1px solid var(--line-strong);background:var(--surface-2, transparent)}
 .chip.warn{background:var(--warn-bg,#fff4d6);color:var(--warn-ink,#7a4b00)}
+.ce-tidy>summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;list-style:none}
+.ce-tidy>summary::-webkit-details-marker{display:none}
+.ce-tidy>summary h3{margin:0}
+.ce-tidy>summary h3::before{content:"▸ ";color:var(--muted)}
+.ce-tidy[open]>summary h3::before{content:"▾ "}
+.ce-tidy section.card{box-shadow:none;border:1px solid var(--line-strong);margin:0}
+.td-sakhas input[data-skto]{min-width:260px}
+.td-sugg{padding:2px 8px;font-size:12.5px;margin:1px 0;text-align:left;white-space:normal}
+.ce-team{min-width:0}
+.ce-team-h{grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr))}

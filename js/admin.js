@@ -5,7 +5,7 @@ import { LOGO_JPEG } from "./logo.js";
 import { $, $$, esc, toast, fmtDate, fmtTime, downloadXlsx, downloadText, makeThumb, confirmBox } from "./util.js";
 import { slug, listKey, eventIndex, eventDef, LETTERS } from "./compute.js";
 import { readCentreForm } from "./importer.js";
-import { startEdit, vEditCentre, startEventEdit, vEditEvent, startTidy, vTidy, editingCentre, stopEdit } from "./entries.js";
+import { startEdit, vEditCentre, startEventEdit, vEditEvent, editingCentre, stopEdit } from "./entries.js";
 import { DEFAULT_CONFIG } from "./defaults.js";
 import { SITE_NAME, ORG_NAME } from "./config.js";
 
@@ -28,18 +28,18 @@ export function vCentres(view, ctx) {
     view.dataset.keep = "1"; view._refresh = () => {};   // never redraw over unsaved edits
     const back = msg => { editMsg = msg; window.scrollTo(0, 0); vCentres(view, ctx); };
     const x = { ...ctx, centreDocs };
-    return ed.mode === "event" ? vEditEvent(view, x, back) : ed.mode === "tidy" ? vTidy(view, x, back) : vEditCentre(view, x, back);
+    return ed.mode === "event" ? vEditEvent(view, x, back) : vEditCentre(view, x, back);
   }
   view.dataset.keep = "1";
   view.innerHTML = `<div class="view">
-    <div class="vhead"><div><h2>Centre forms</h2><p>${isAdmin ? "Upload each Centre's filled Excel form. The site checks it against this year's rules, keeps the photos, and lists anything the Centre must fix. Uploading a Centre again replaces its earlier form. " : ""}To correct entries on the website, use Edit entries next to a Centre, or Edit by event to go through every Centre's entries one event at a time. Save, then build the event lists again.</p></div></div>
+    <div class="vhead"><div><h2>Centre forms</h2><p>${isAdmin ? "Upload each Centre's filled Excel form. The site checks it against this year's rules, keeps the photos, and lists anything the Centre must fix. Uploading a Centre again replaces its earlier form. " : ""}To correct entries on the website, use Edit entries next to a Centre (it also finds duplicate people, corrects Sakha names and cleans details), or Edit by event to go through every Centre's entries one event at a time. Save, then build the event lists again.</p></div></div>
     ${setup ? "" : `<div class="banner info">This year is ${esc(phaseName(phase()))}. Centre forms and event lists are locked. To change them, switch the year back to Setting up under Years.</div>`}
     <div id="editMsg">${editMsg}</div>
     ${isAdmin ? `<section class="card"><h3>1. Upload Centre forms</h3>
       <p>Choose one or several .xlsx files. Nothing is saved until you press Save for each Centre.</p>
       <input type="file" id="cf" accept=".xlsx" multiple aria-label="Centre forms (.xlsx)" ${setup ? "" : "disabled"}>
       <div id="pending" style="display:grid;gap:10px"></div></section>` : `<div id="pending" hidden></div>`}
-    <section class="card"><div class="ce-h"><h3>${isAdmin ? "2. " : ""}Centres received</h3><span class="actions"><button class="btn" id="tidy" disabled>Tidy names &amp; duplicates</button><button class="btn" id="byEvent" disabled>${setup ? "Edit by event" : "View by event"}</button></span></div><div id="centresTable"></div></section>
+    <section class="card"><div class="ce-h"><h3>${isAdmin ? "2. " : ""}Centres received</h3><span class="actions"><button class="btn" id="byEvent" disabled>${setup ? "Edit by event" : "View by event"}</button></span></div><div id="centresTable"></div></section>
     <section class="card"><h3>${isAdmin ? "3. " : ""}Build event lists and chest numbers</h3>
       <p>Run this after all Centre forms are in. Group chest numbers start at 1001, 2001… in Centre, Sakha and name order. Numbers already given are kept if you build again, so printed admit cards stay valid.</p>
       <div id="buildBox"></div></section></div>`;
@@ -94,7 +94,7 @@ export function vCentres(view, ctx) {
       return `<div class="fee-box"><table class="fee-tbl"><thead><tr><th>Item</th><th class="c">Count</th><th class="c">Rate (Rs.)</th><th class="c">Amount (Rs.)</th></tr></thead><tbody>
         ${line("Individual events (per participant, per event)", ne, fees.individual || 0, "Every 1st and 2nd place entry in the Individuals sheets")}
         ${line("Team events (per team)", nt, fees.team || 0)}
-        ${line("Shakha Vihitham (per Shakha)", ns, fees.sakha || 0, fromDecl ? "“Total number of Shakhas” on the form's Declaration" : `The Declaration has no number of Shakhas, so the ${ns} Sakha name${ns === 1 ? "" : "s"} used in the form are counted – check spellings under Tidy names &amp; duplicates`)}
+        ${line("Shakha Vihitham (per Shakha)", ns, fees.sakha || 0, fromDecl ? "“Total number of Shakhas” on the form's Declaration" : `The Declaration has no number of Shakhas, so the ${ns} Sakha name${ns === 1 ? "" : "s"} used in the form are counted – correct them under Edit entries → Tidy up`)}
         <tr class="fee-sub"><td colspan="3">Registration fees${f.reg != null ? ` <span class="small muted">(form shows Rs. ${f.reg})</span>` : ""}</td><td class="c num"><b>${reg(c)}</b></td></tr>
         ${line("Food: participants + guests", nf, fees.food || 0, c.food?.dinner ? `Dinner for ${c.food.dinner} is charged separately, as intimated` : "")}
         <tr class="fee-sub"><td colspan="3">Total due${f.food != null ? ` <span class="small muted">(form food Rs. ${f.food})</span>` : ""}</td><td class="c num"><b>${due(c)}</b></td></tr>
@@ -104,8 +104,6 @@ export function vCentres(view, ctx) {
     const el = $("#centresTable"); if (!el) return;
     const be = $("#byEvent");
     if (be) { be.disabled = !(cs.length && S.loaded.participants); be.onclick = () => { if (!S.loaded.participants) return; editMsg = ""; startEventEdit(ctx); vCentres(view, ctx); window.scrollTo(0, 0); }; }
-    const td = $("#tidy");
-    if (td) { td.disabled = !(cs.length && S.loaded.participants); td.onclick = () => { if (!S.loaded.participants) return; editMsg = ""; startTidy(ctx); vCentres(view, ctx); window.scrollTo(0, 0); }; }
     if (!cs.length) { el.innerHTML = `<p>No Centre forms saved yet.</p>`; return; }
     el.innerHTML = `<div class="scroll"><table><thead><tr><th>Centre</th><th>Saved</th><th class="c">People</th><th class="c">Entries</th><th class="c">Teams</th><th class="c">Photos</th><th class="c">Issues</th><th class="c">Food</th><th class="c">Due (Rs.)</th><th>Paid (Rs.)</th><th class="c">Balance</th><th></th></tr></thead><tbody>
       ${cs.map(([id, c]) => `<tr data-id="${esc(id)}"><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.file || "")}</div></td><td class="small">${esc(fmtTime(c.importedAt))}</td>
