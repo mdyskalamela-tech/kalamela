@@ -28,7 +28,7 @@ Use a staging copy and test with real test accounts for each role. Do not use th
 - [ ] Leaving and coming back keeps unsaved edits; ← Centre forms asks before discarding.
 - [ ] After a save the build box names the changed Centre until the lists are built again.
 - [ ] When the year is Live the button says View entries and nothing can be changed.
-- [ ] Tidy names & duplicates: merge a duplicate pair (entries move, chest number of the kept record stays); Not the same person hides a pair; apply Sakha spellings and name capitals; save; rebuild lists show the tidied names.
+- [ ] Edit entries → Tidy up: merge a duplicate pair (entries move, chest number of the kept record stays); Not the same person hides a pair; give a short Sakha name its full name (and press a suggestion); clean name capitals and WhatsApp numbers; save; rebuild lists show the tidied names.
 - [ ] Team & roles: tick Stage 2 for a stage manager; on their phone the Stage screen offers only Stage 2, and changes the moment the admin ticks another stage.
 - [ ] Centre forms: each Centre's Due equals its form's registration total + food total; clicking it shows the working; record a payment and check the Balance.
 - [ ] Tie → committee decides 1st/2nd → tabulator corrects a tied entry's marks: places follow the new marks, and Results & ties shows the old decision as no longer used.

@@ -118,7 +118,8 @@ export const editingCentre = () => E && { mode: E.mode, cid: E.cid, ed: E.ed };
 const leaveGuard = () => { window.onbeforeunload = () => (E && (E.dirty || E.changed?.size) ? "You have unsaved changes to Centres' entries." : undefined); };
 export function startEdit(cid, ctx) {
   const c = ctx.S.centres.get(cid); if (!c || !ctx.S.loaded.participants) return;
-  E = { mode: "centre", cid, ed: ctx.S.ed, r: fromSaved(cid, c, ctx.S.participants), stamp: fingerprint(ctx.S, cid), dirty: false, filter: "", seq: 0 };
+  E = { mode: "centre", cid, ed: ctx.S.ed, r: fromSaved(cid, c, ctx.S.participants), stamp: fingerprint(ctx.S, cid), dirty: false, filter: "", seq: 0,
+        notSame: new Set(), notSameSakha: new Set(), tidyOpen: null };
   leaveGuard();
 }
 export function stopEdit() { E = null; window.onbeforeunload = null; }
@@ -166,6 +167,7 @@ export function vEditCentre(view, ctx, done) {
   const order = name => { const i = (config.events || []).findIndex(e => e.name === name); return i < 0 ? 999 : i; };
   const entryIdx = r.entries.map((e, i) => i).sort((a, b) => order(r.entries[a].event) - order(r.entries[b].event) || r.entries[a].pos.localeCompare(r.entries[b].pos) || a - b);
   const q = E.filter.toLowerCase();
+  const TM = tidyPanelHtml(r, E, { config, dis });   // duplicates, Sakha (parish) names and cleaning details, for this Centre
 
   view.innerHTML = `<div class="view ce-view">
     <div class="vhead"><div><h2>Edit entries · ${esc(r.centre.name)}</h2>
@@ -174,6 +176,10 @@ export function vEditCentre(view, ctx, done) {
         <button class="btn primary" id="ceSave" ${ro ? "disabled" : ""}>Save changes</button></div></div>
     ${ro ? `<div class="banner info">This year is not being set up, so entries are read-only. Switch the year back to Setting up under Years to change them.</div>` : ""}
     <div id="ceIssues" aria-live="polite"></div>
+    <details class="card ce-tidy" id="ceTidy" ${(E.tidyOpen ?? (TM.n.dups + TM.n.sak + TM.n.clean > 0)) ? "open" : ""}>
+      <summary><h3>Tidy up: duplicates, Sakha names, clean details</h3>
+        <span class="${TM.n.dups ? "warn-text" : "muted"} small">${TM.n.dups} possible duplicate${TM.n.dups === 1 ? "" : "s"} · ${TM.n.sak} Sakha name${TM.n.sak === 1 ? "" : "s"} with a suggestion · ${TM.n.clean} detail${TM.n.clean === 1 ? "" : "s"} to clean</span></summary>
+      ${TM.html}</details>
     ${sakhaList}
     <section class="card"><h3>Centre details</h3>
       <div class="ce-grid">
@@ -222,11 +228,11 @@ export function vEditCentre(view, ctx, done) {
           <label class="lbl col">Sakha<input class="in" data-t="${i}" data-f="sakha" list="ceSakhas" maxlength="100" value="${esc(t.sakha)}" ${dis}></label>
           <label class="lbl col ce-wide">Song(s) / notes<input class="in" data-t="${i}" data-f="notes" maxlength="300" value="${esc(t.notes)}" ${dis}></label>
           <button class="btn danger ce-x" data-rmt="${i}" ${dis}>Remove team</button></div>
-        <table class="ce-table ce-members"><thead><tr><th>#</th><th>Member</th><th>Role</th><th></th></tr></thead><tbody>
+        <div class="scroll"><table class="ce-table ce-members"><thead><tr><th>#</th><th>Member</th><th>Role</th><th></th></tr></thead><tbody>
           ${t.members.map((m, j) => `<tr><td class="num">${j + 1}</td><td><select class="in ce-person" data-t="${i}" data-m="${j}" data-f="pkey" aria-label="Member ${j + 1}" ${dis}>${personOptions(m.pkey)}</select></td>
             <td><select class="in" data-t="${i}" data-m="${j}" data-f="role" aria-label="Role of member ${j + 1}" ${dis}>${["Member", "Substitute"].map(x => `<option ${x === m.role ? "selected" : ""}>${x}</option>`).join("")}</select></td>
             <td><button class="btn danger ce-x" data-rmm="${i}:${j}" ${dis} aria-label="Remove member ${j + 1}">Remove</button></td></tr>`).join("")}
-        </tbody></table>
+        </tbody></table></div>
         <button class="btn" data-addm="${i}" ${dis}>+ Add a member</button></div>`).join("") || '<p class="muted">No teams.</p>'}</div></section>
   </div>`;
 
@@ -324,6 +330,9 @@ export function vEditCentre(view, ctx, done) {
       toast(saveError(e), "bad");
     }
   };
+  // ---------------- tidy this Centre (the same tools as Centre forms → Tidy names & duplicates)
+  $("#ceTidy").ontoggle = () => { E.tidyOpen = $("#ceTidy").open; };
+  wireTidyPanel(view, r, E, TM, { touch: () => { E.dirty = true; }, redraw: msg => { E.tidyOpen = true; redraw(); if (msg) toast(msg); } });
   showIssues();
 }
 
@@ -345,7 +354,6 @@ function loadAll(ctx, extra) {
   leaveGuard();
 }
 export function startEventEdit(ctx, key = "") { loadAll(ctx, { mode: "event", key, add: null }); }
-export function startTidy(ctx) { loadAll(ctx, { mode: "tidy", only: "", notSame: new Set(), notSameSakha: new Set() }); }
 
 export function vEditEvent(view, ctx, done) {
   const { S, cfg, phase, D } = ctx, config = cfg(), ro = phase() !== "setup", dis = ro ? "disabled" : "";
@@ -434,11 +442,11 @@ export function vEditEvent(view, ctx, done) {
           <label class="lbl col">Sakha<input class="in" data-tf="${id}:sakha" list="sk-${esc(cid)}" maxlength="100" value="${esc(t.sakha)}" ${dis}></label>
           <label class="lbl col ce-wide">Song(s) / notes<input class="in" data-tf="${id}:notes" maxlength="300" value="${esc(t.notes)}" ${dis}></label>
           <button class="btn danger ce-x" data-rmt="${id}" ${dis}>Remove team</button></div>
-        <table class="ce-table ce-members"><thead><tr><th>#</th><th>Member</th><th>Role</th><th></th></tr></thead><tbody>
+        <div class="scroll"><table class="ce-table ce-members"><thead><tr><th>#</th><th>Member</th><th>Role</th><th></th></tr></thead><tbody>
           ${t.members.map((m, j) => `<tr><td class="num">${j + 1}</td><td><select class="in ce-person" data-tm="${id}:${j}:pkey" aria-label="Member ${j + 1}" ${dis}>${personOpts(r, m.pkey, false)}</select></td>
             <td><select class="in" data-tm="${id}:${j}:role" aria-label="Role of member ${j + 1}" ${dis}>${["Member", "Substitute"].map(x => `<option ${x === m.role ? "selected" : ""}>${x}</option>`).join("")}</select></td>
             <td><button class="btn danger ce-x" data-rmm="${id}:${j}" ${dis} aria-label="Remove member ${j + 1}">Remove</button></td></tr>`).join("")}
-        </tbody></table>
+        </tbody></table></div>
         <button class="btn" data-addm="${id}" ${dis}>+ Add a member</button></div>`; }).join("") || '<p class="muted">No teams for this event yet.</p>'}</div></section>`;
   }
 
@@ -579,7 +587,8 @@ const SAKHA_WORDS = new Set(["mar", "thoma", "marthoma", "mtc", "church", "paris
 /** Sakha spellings that mean the same place compare equal: case, dots, "Mar Thoma Church"/"MTC" and the like are ignored. */
 export function sakhaKey(s) {
   const full = nkey(String(s ?? "").replace(/\bst\.?\s*/gi, "st "));
-  const filler = w => SAKHA_WORDS.has(w) || (w.length >= 5 && [...SAKHA_WORDS].some(x => x.length >= 5 && lev(w, x) <= 1));   // "mathoma" too
+  // misspelt long filler words too ("mathoma"), but not real names that are one letter from a filler word ("thomas")
+  const filler = w => SAKHA_WORDS.has(w) || (w.length >= 6 && [...SAKHA_WORDS].some(x => x.length >= 7 && lev(w, x) <= 1));
   const core = full.split(" ").filter(w => !filler(w)).join(" ");
   return core || full;
 }
@@ -685,36 +694,57 @@ export function renameSakha(r, from, to) {
   r.centre.sakhas = list.filter((x, i) => list.indexOf(x) === i);
 }
 
-export function vTidy(view, ctx, done) {
-  const { S, cfg, phase, D } = ctx, config = cfg(), ro = phase() !== "setup", dis = ro ? "disabled" : "";
-  const centreName = cid => E.rs.get(cid)?.centre.name || cid;
-  const cids = [...E.rs.keys()].filter(c => !E.only || c === E.only);
+/** Does the short Sakha name `short` stand for `long`? "Ebenezer" → "Ebenezer Mar Thoma Church, Dombivli" (its words are all there),
+ *  "BMTC" → "Bethel Mar Thoma Church" (initials, with MTC read as Mar Thoma Church). */
+export function standsFor(short, long) {
+  if (!short || !long || short === long) return false;
+  const sk = sakhaKey(short).split(" ").filter(Boolean), lk = sakhaKey(long).split(" ").filter(Boolean);
+  if (sk.length && sk.every(w => lk.includes(w)) && sk.length < lk.length + (nkey(long).split(" ").length > nkey(short).split(" ").length ? 1 : 0) && nkey(short).length < nkey(long).length) return true;
+  const letters = nkey(short).replace(/\s/g, "");
+  if (letters.length < 3 || /\d/.test(letters)) return false;
+  const words = nkey(long.replace(/\bst\.?\s*/gi, "st ")).split(" ").filter(w => w.length > 1)
+    .flatMap(w => (w === "mtc" ? ["m", "t", "c"] : w === "marthoma" ? ["m", "t"] : [w[0]])).join("");
+  return words.startsWith(letters) || words === letters;
+}
+/** Every Sakha name used in a Centre, with what it could become: another spelling of the same Sakha, the full name on the
+ *  Centre's list that a short name stands for, or the same with register capitals. Suggestions only: nothing changes until applied. */
+export function sakhaTable(r, notSame = new Set()) {
+  const list = r.centre.sakhas || [], groups = sakhaGroups(r, notSame);
+  const use = new Map(), add = (x, k) => { if (!x) return; const u = use.get(x) || { people: 0, teams: 0, list: false }; if (k === "list") u.list = true; else u[k]++; use.set(x, u); };
+  list.forEach(x => add(x, "list")); r.people.forEach(p => add(p.sakha, "people")); r.teams.forEach(t => add(t.sakha, "teams"));
+  return [...use.entries()].map(([spelling, u]) => {
+    const sugg = [];
+    const g = groups.find(x => x.spellings.length > 1 && x.spellings.some(y => y.spelling === spelling));
+    if (g && g.keep !== spelling) sugg.push({ to: g.final, why: "same Sakha, other spelling" });
+    if (!u.list) for (const L of list) if (standsFor(spelling, L) && !sugg.some(x => x.to === L)) sugg.push({ to: L, why: "short name for the Centre's list" });
+    const t = tidyName(spelling, { acronyms: true });
+    if (!sugg.length && t !== spelling) sugg.push({ to: t, why: "capitals" });
+    return { spelling, ...u, sugg };
+  }).sort((a, b) => (b.sugg.length ? 1 : 0) - (a.sugg.length ? 1 : 0) || a.spelling.localeCompare(b.spelling));
+}
+/** WhatsApp number as 10 digits: spaces, dashes, +91 or a leading 0 removed. "" if it can't be made 10 digits. */
+export function cleanPhone(v) {
+  let d = String(v ?? "").replace(/\D/g, "");
+  if (d.length === 12 && d.startsWith("91")) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
+  return d.length === 10 ? d : "";
+}
+
+/** The tidy-up panel of Edit entries: duplicate people, Sakha (parish) names, and cleaning participants' details. */
+function tidyPanelHtml(r, st, { config, dis }) {
+  const dups = findDuplicates(r, st.notSame), sak = sakhaTable(r, st.notSameSakha);
+  const names = r.people.map(p => ({ p, t: tidyName(p.name) })).filter(x => x.t && x.t !== x.p.name);
+  const phones = r.people.map(p => ({ p, t: cleanPhone(p.phone) })).filter(x => x.p.phone && x.t && x.t !== x.p.phone);
   const gLabel = code => (config.groups || []).find(g => g.code === code)?.label || "";
-  const ch = E.changed.size;
   const thumb = p => p.photo?.url || p.photoUrl ? `<img class="thumb" src="${esc(p.photo?.url || p.photoUrl)}" alt="Photo of ${esc(p.name)}">` : '<span class="chip bad">no photo</span>';
-
-  // 1. names whose capitals or spacing would change
-  const names = []; for (const cid of cids) for (const p of E.rs.get(cid).people) { const t = tidyName(p.name); if (t && t !== p.name) names.push({ cid, p, t }); }
-  // 2. Sakha spellings that may be the same Sakha, per Centre
-  const sak = cids.flatMap(cid => sakhaGroups(E.rs.get(cid), E.notSameSakha).map(g => ({ cid, ...g })));
-  // 3. probable duplicates
-  const dups = cids.flatMap(cid => findDuplicates(E.rs.get(cid), E.notSame).map(g => ({ cid, ...g })));
-
-  view.innerHTML = `<div class="view ce-view">
-    <div class="vhead"><div><h2>Tidy names and duplicates</h2>
-      <p>Centre forms spell names and Sakhas in different ways, which shows on lists and certificates and can make one person into two (with two chest numbers). Check the suggestions, apply the ones that are right, then save. Saving works like uploading each changed Centre again; then build the event lists again.</p></div>
-      <div class="actions"><button class="btn" id="tdBack">← Centre forms</button><span class="small warn-text" id="tdDirty" ${ch ? "" : "hidden"}>Unsaved: ${ch} Centre${ch === 1 ? "" : "s"}</span>
-        <button class="btn primary" id="tdSave" ${ro ? "disabled" : ""}>Save changes</button></div></div>
-    ${ro ? `<div class="banner info">This year is not being set up, so this is read-only. Switch the year back to Setting up under Years to change names.</div>` : ""}
-    <div class="picker ce-picker"><label class="lbl">Centre <select class="sel" id="tdOnly"><option value="">All Centres</option>${[...E.rs.keys()].map(c => `<option value="${esc(c)}" ${c === E.only ? "selected" : ""}>${esc(centreName(c))}</option>`).join("")}</select></label>
-      <span class="muted small">${dups.length} possible duplicate${dups.length === 1 ? "" : "s"} · ${sak.length} Sakha spelling${sak.length === 1 ? "" : "s"} to check · ${names.length} name${names.length === 1 ? "" : "s"} to tidy</span></div>
-
-    <section class="card" id="tdDups"><h3>1. Possible duplicate people (${dups.length})</h3>
-      <p class="small muted">The same person written two ways gets two chest numbers. Choose the record to keep, tick the ones that are the same person, and press Merge: their entries and team places move to the kept record, and details it lacks (phone, membership no., photo, gender) are copied over. Twins can have similar names and the same date of birth, so compare the photos. If they are different people, press Not the same person.</p>
-      ${dups.map((g, gi) => { const r = E.rs.get(g.cid), ps = g.keys.map(k => r.people.find(p => p.key === k));
+  const list = r.centre.sakhas || [];
+  const html = `
+    <section class="card" id="tdDups"><h3>Possible duplicate people (${dups.length})</h3>
+      <p class="small muted">The same person written two ways gets two chest numbers. Choose the record to keep, tick the ones that are the same person, and press Merge: their individual events and team places move to the kept record (if both were in one event, the kept record's entry stays), and details it lacks are copied over. Twins can have similar names and the same date of birth, so compare the photos. If they are different people, press Not the same person.</p>
+      ${dups.map((g, gi) => { const ps = g.keys.map(k => r.people.find(p => p.key === k));
         const def = [...ps].sort((a, b) => (b.chest ? 1 : 0) - (a.chest ? 1 : 0) || (b.photoUrl || b.photo ? 1 : 0) - (a.photoUrl || a.photo ? 1 : 0) || String(a.chest || "").localeCompare(String(b.chest || "")))[0];
         const ev = p => r.entries.filter(e => e.pkey === p.key).map(e => e.event).concat(r.teams.filter(t => t.members.some(m => m.pkey === p.key)).map(t => t.event + " (team)"));
-        return `<div class="ce-team td-dup" data-dup="${gi}"><div class="small"><b>${esc(centreName(g.cid))}</b> · ${esc(g.why)}</div>
+        return `<div class="ce-team td-dup" data-dup="${gi}"><div class="small">${esc(g.why)}</div>
           <div class="scroll"><table class="ce-table"><thead><tr><th>Keep</th><th>Merge</th><th>Photo</th><th>Chest</th><th>Name</th><th>Date of birth</th><th>Gender</th><th>Sakha</th><th>WhatsApp</th><th>Events</th></tr></thead><tbody>
           ${ps.map(p => `<tr><td><input type="radio" name="keep${gi}" value="${esc(p.key)}" ${p === def ? "checked" : ""} ${dis} aria-label="Keep ${esc(p.name)}"></td>
             <td><input type="checkbox" data-mg="${gi}" value="${esc(p.key)}" ${g.strong.includes(p.key) || p === def ? "checked" : ""} ${dis} aria-label="Merge ${esc(p.name)}"></td><td>${thumb(p)}</td><td class="num">${esc(p.chest || "—")}</td>
@@ -723,96 +753,59 @@ export function vTidy(view, ctx, done) {
           <div class="actions"><button class="btn primary" data-merge="${gi}" ${dis}>Merge into the one kept</button><button class="btn" data-notsame="${gi}" ${dis}>Not the same person</button></div></div>`; }).join("") || '<div class="banner ok small">No likely duplicates found.</div>'}
     </section>
 
-    <section class="card" id="tdSak"><h3>2. Sakha spellings (${sak.length})</h3>
-      <p class="small muted">Spellings that may be the same Sakha are shown together, like duplicate people. Choose the spelling to keep, tick the ones that are the same Sakha, check the final spelling, and press Merge. Ticked spellings are changed everywhere in that Centre: participants, teams and the Centre's Sakha list. If they are different Sakhas, press Not the same Sakha.</p>
-      ${sak.map((g, gi) => `<div class="ce-team td-sk" data-skg="${gi}"><div class="small"><b>${esc(centreName(g.cid))}</b></div>
-        <div class="scroll"><table class="ce-table"><thead><tr><th>Keep</th><th>${g.spellings.length > 1 ? "Merge" : ""}</th><th>Written as</th><th>People</th><th>Teams</th><th>On the Centre's list</th></tr></thead><tbody>
-        ${g.spellings.map(x => `<tr><td><input type="radio" name="skkeep${gi}" value="${esc(x.spelling)}" data-final="${esc(tidyName(x.spelling, { acronyms: true }))}" ${x.spelling === g.keep ? "checked" : ""} ${dis} aria-label="Keep ${esc(x.spelling)}"></td>
-          <td>${g.spellings.length > 1 ? `<input type="checkbox" data-skm="${gi}" value="${esc(x.spelling)}" ${x.same || x.spelling === g.keep ? "checked" : ""} ${dis} aria-label="Merge ${esc(x.spelling)}">` : ""}</td>
-          <td>${esc(x.spelling)}</td><td class="num">${x.people}</td><td class="num">${x.teams}</td><td>${x.list ? "yes" : "—"}</td></tr>`).join("")}</tbody></table></div>
-        <div class="ce-add-row"><label class="lbl col">Final spelling<input class="in" data-skfinal="${gi}" value="${esc(g.final)}" maxlength="100" ${dis}></label>
-          <span class="actions"><button class="btn primary" data-skmerge="${gi}" ${dis}>${g.spellings.length > 1 ? "Merge" : "Use this spelling"}</button>${g.spellings.length > 1 ? `<button class="btn" data-sknot="${gi}" ${dis}>Not the same Sakha</button>` : `<button class="btn" data-sknot="${gi}" ${dis}>Keep as written</button>`}</span></div></div>`).join("") || '<div class="banner ok small">Every Sakha is written one way.</div>'}
+    <section class="card" id="tdSak"><h3>Sakha (parish) names (${sak.length})</h3>
+      <p class="small muted">Every Sakha name used in this Centre: by participants, teams and the Centre's own Sakha list. Type the correct full name under <b>Correct name</b> (for a short name such as "BMTC" or "Ebenezer"), or press a suggestion to fill it in. Giving two names the same correct name merges them. Nothing changes until you press <b>Apply Sakha names</b>, and then everything in this Centre that uses that name changes.</p>
+      <datalist id="tdSkList">${[...new Set([...list, ...sak.map(x => x.spelling)])].map(x => `<option value="${esc(x)}">`).join("")}</datalist>
+      <div class="scroll"><table class="ce-table td-sakhas"><thead><tr><th>Written as</th><th class="c">People</th><th class="c">Teams</th><th>On the Centre's list</th><th>Correct name</th><th>Suggestions</th></tr></thead><tbody>
+      ${sak.map((x, i) => `<tr data-skrow="${i}"><td>${esc(x.spelling)}</td><td class="c num">${x.people}</td><td class="c num">${x.teams}</td><td>${x.list ? "yes" : '<span class="muted">—</span>'}</td>
+        <td><input class="in" data-skto="${i}" list="tdSkList" maxlength="100" placeholder="keep as it is" ${dis} aria-label="Correct name for ${esc(x.spelling)}"></td>
+        <td class="small">${x.sugg.map(g => `<button class="btn td-sugg" data-skuse="${i}" data-to="${esc(g.to)}" ${dis} title="${esc(g.why)}">${esc(g.to)}</button>`).join(" ") || '<span class="muted">—</span>'}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">No Sakha names in this Centre.</td></tr>'}
+      </tbody></table></div>
+      ${sak.length ? `<div class="actions"><button class="btn primary" id="tdSakApply" ${dis}>Apply Sakha names</button>${sak.some(x => x.sugg.length) ? `<button class="btn" id="tdSakAll" ${dis}>Fill in every first suggestion</button>` : ""}</div>` : ""}
     </section>
 
-    <section class="card"><h3>3. Capitals and spacing in names (${names.length})</h3>
-      <p class="small muted">ALL CAPITALS or all small letters become "Anna Mathew"; extra spaces go. Untick any you want to keep as written, or change the new spelling.</p>
-      ${names.length ? `<div class="actions"><label class="lbl"><input type="checkbox" id="tdAll" checked ${dis}> All</label>${ro ? "" : '<button class="btn primary" id="tdNamesApply">Apply to the ticked names</button>'}</div>
-      <div class="scroll"><table class="ce-table"><thead><tr><th></th><th>Centre</th><th>Written as</th><th>Becomes</th></tr></thead><tbody>
-      ${names.map((x, i) => `<tr><td><input type="checkbox" data-nm="${i}" checked ${dis} aria-label="Tidy ${esc(x.p.name)}"></td><td>${esc(centreName(x.cid))}</td><td>${esc(x.p.name)}</td><td><input class="in" data-nmto="${i}" value="${esc(x.t)}" maxlength="100" ${dis} aria-label="New spelling"></td></tr>`).join("")}
-      </tbody></table></div>` : '<div class="banner ok small">All names are tidy.</div>'}
-    </section>
-  </div>`;
-
-  const touch = cid => { E.changed.add(cid); };
-  const redraw = msg => { const y = window.scrollY; vTidy(view, ctx, done); window.scrollTo(0, y); if (msg) toast(msg); };
-  $("#tdOnly").onchange = e => { E.only = e.target.value; redraw(); };
+    <section class="card" id="tdClean"><h3>Clean participants' details (${names.length + phones.length})</h3>
+      <p class="small muted">Names in ALL CAPITALS or small letters become "Anna Mathew" and extra spaces go; WhatsApp numbers lose spaces, dashes, +91 or a leading 0. Untick any to keep as written, or change the new value. Every other detail can be corrected in the People table below.</p>
+      ${names.length + phones.length ? `<div class="actions"><label class="lbl"><input type="checkbox" id="tdAll" checked ${dis}> All</label><button class="btn primary" id="tdCleanApply" ${dis}>Apply to the ticked ones</button></div>
+      <div class="scroll"><table class="ce-table"><thead><tr><th></th><th>What</th><th>Written as</th><th>Becomes</th></tr></thead><tbody>
+      ${names.map((x, i) => `<tr><td><input type="checkbox" data-cl="n${i}" checked ${dis} aria-label="Tidy ${esc(x.p.name)}"></td><td>Name</td><td>${esc(x.p.name)}</td><td><input class="in" data-clto="n${i}" value="${esc(x.t)}" maxlength="100" ${dis} aria-label="New name"></td></tr>`).join("")}
+      ${phones.map((x, i) => `<tr><td><input type="checkbox" data-cl="w${i}" checked ${dis} aria-label="Clean WhatsApp no. of ${esc(x.p.name)}"></td><td>WhatsApp · ${esc(x.p.name)}</td><td>${esc(x.p.phone)}</td><td><input class="in" data-clto="w${i}" value="${esc(x.t)}" maxlength="14" inputmode="numeric" ${dis} aria-label="New WhatsApp no."></td></tr>`).join("")}
+      </tbody></table></div>` : '<div class="banner ok small">Names and WhatsApp numbers look clean.</div>'}
+    </section>`;
+  return { html, n: { dups: dups.length, sak: sak.filter(x => x.sugg.length).length, clean: names.length + phones.length }, dups, sak, names, phones };
+}
+function wireTidyPanel(view, r, st, T, { touch, redraw }) {
   $$("[data-merge]", view).forEach(b => b.onclick = () => {
-    const g = dups[+b.dataset.merge], r = E.rs.get(g.cid), keep = $(`input[name="keep${b.dataset.merge}"]:checked`, view)?.value;
+    const g = T.dups[+b.dataset.merge], keep = $(`input[name="keep${b.dataset.merge}"]:checked`, view)?.value;
     if (!keep) return toast("Choose the record to keep.", "bad");
     const ticked = new Set($$(`[data-mg="${b.dataset.merge}"]:checked`, view).map(c => c.value));
     const others = g.keys.filter(k => k !== keep && ticked.has(k)), K = r.people.find(p => p.key === keep);
     if (!others.length) return toast("Tick the records to merge into the one kept.", "bad");
-    const dropped = mergePeople(r, keep, others); touch(g.cid);
+    const dropped = mergePeople(r, keep, others); touch();
     redraw(`Merged into ${K.name}${dropped ? ` (${dropped} duplicate entr${dropped === 1 ? "y" : "ies"} dropped)` : ""} – not saved yet`);
   });
   $$("[data-notsame]", view).forEach(b => b.onclick = () => {
-    const g = dups[+b.dataset.notsame];
-    for (let i = 0; i < g.keys.length; i++) for (let j = i + 1; j < g.keys.length; j++) E.notSame.add([g.keys[i], g.keys[j]].sort().join("|"));
+    const g = T.dups[+b.dataset.notsame];
+    for (let i = 0; i < g.keys.length; i++) for (let j = i + 1; j < g.keys.length; j++) st.notSame.add([g.keys[i], g.keys[j]].sort().join("|"));
     redraw();
   });
-  $$("[data-skg]", view).forEach(card => {
-    const gi = +card.dataset.skg, g = sak[gi];
-    // choosing another spelling to keep suggests it (with register capitals) as the final spelling
-    $$(`input[name="skkeep${gi}"]`, card).forEach(rb => rb.onchange = () => { $(`[data-skfinal="${gi}"]`, card).value = rb.dataset.final;
-      const c = $(`[data-skm="${gi}"][value="${CSS.escape(rb.value)}"]`, card); if (c) c.checked = true; });
-  });
-  $$("[data-skmerge]", view).forEach(b => b.onclick = () => {
-    const gi = +b.dataset.skmerge, g = sak[gi], r = E.rs.get(g.cid), card = b.closest("[data-skg]");
-    const final = norm($(`[data-skfinal="${gi}"]`, card).value);
-    if (!final) return toast("Type the final spelling.", "bad");
-    const ticked = g.spellings.length > 1 ? $$(`[data-skm="${gi}"]:checked`, card).map(c => c.value) : [g.spellings[0].spelling];
-    if (!ticked.length) return toast("Tick the spellings to merge.", "bad");
-    for (const sp of ticked) renameSakha(r, sp, final);
-    // spellings left unticked are a different Sakha: don't suggest them again with this one
-    for (const x of g.spellings) if (!ticked.includes(x.spelling)) E.notSameSakha.add([x.spelling, final].sort().join("|"));
-    touch(g.cid); redraw(`${ticked.length > 1 ? `${ticked.length} spellings merged into` : "Sakha now written"} “${final}” – not saved yet`);
-  });
-  $$("[data-sknot]", view).forEach(b => b.onclick = () => {
-    const g = sak[+b.dataset.sknot], sp = g.spellings.map(x => x.spelling);
-    for (const x of sp) E.notSameSakha.add(x + "|" + x);   // and leave each spelling as written
-    for (let i = 0; i < sp.length; i++) for (let j = i + 1; j < sp.length; j++) E.notSameSakha.add([sp[i], sp[j]].sort().join("|"));
-    redraw();
-  });
-  if ($("#tdAll")) $("#tdAll").onchange = e => $$("[data-nm]", view).forEach(c => (c.checked = e.target.checked));
-  if ($("#tdNamesApply")) $("#tdNamesApply").onclick = () => {
+  $$("[data-skuse]", view).forEach(b => b.onclick = () => { const inp = $(`[data-skto="${b.dataset.skuse}"]`, view); inp.value = b.dataset.to; inp.focus(); });
+  if ($("#tdSakAll", view)) $("#tdSakAll", view).onclick = () => T.sak.forEach((x, i) => { const inp = $(`[data-skto="${i}"]`, view); if (x.sugg.length && !inp.value) inp.value = x.sugg[0].to; });
+  if ($("#tdSakApply", view)) $("#tdSakApply", view).onclick = () => {
+    const changes = T.sak.map((x, i) => [x.spelling, norm($(`[data-skto="${i}"]`, view).value)]).filter(([from, to]) => to && to !== from);
+    if (!changes.length) return toast("Type a correct name, or press a suggestion, first.");
+    for (const [from, to] of changes) renameSakha(r, from, to);
+    touch(); redraw(`${changes.length} Sakha name${changes.length === 1 ? "" : "s"} corrected – not saved yet`);
+  };
+  if ($("#tdAll", view)) $("#tdAll", view).onchange = e => $$("[data-cl]", view).forEach(c => (c.checked = e.target.checked));
+  if ($("#tdCleanApply", view)) $("#tdCleanApply", view).onclick = () => {
     let n = 0;
-    for (const c of $$("[data-nm]", view)) { if (!c.checked) continue; const x = names[+c.dataset.nm], to = norm($(`[data-nmto="${c.dataset.nm}"]`, view).value); if (to && to !== x.p.name) { x.p.name = to; touch(x.cid); n++; } }
-    redraw(n ? `${n} name${n === 1 ? "" : "s"} tidied – not saved yet` : "Nothing to change");
-  };
-
-  $("#tdBack").onclick = async () => {
-    if (E.changed.size && !(await confirmBox($("#tdDups"), { title: "Discard your changes?", body: `Changes to ${[...E.changed].map(centreName).join(", ")} are not saved.`, confirmLabel: "Discard", danger: true }))) return;
-    E = null; window.onbeforeunload = null; done("");
-  };
-  $("#tdSave").onclick = async () => {
-    if (!E.changed.size) return toast("Nothing to save yet.");
-    const block = [...E.changed].flatMap(cid => checkCentre(E.rs.get(cid), config).filter(x => x.block).map(x => `${centreName(cid)}: ${x.msg}`));
-    if (block.length) return toast(`Can't save: ${block.slice(0, 2).join("; ")}${block.length > 2 ? "…" : ""}. Fix it under Edit entries.`, "bad");
-    const btn = $("#tdSave"); btn.disabled = true; const saved = [];
-    try {
-      const todo = [...E.changed];
-      for (const [n, cid] of todo.entries()) {
-        btn.textContent = `Saving ${n + 1} of ${todo.length}…`;
-        const r = E.rs.get(cid), { imp, stamp } = await saveOne(ctx, cid, r, E.stamps.get(cid), config);
-        D.logAdmin(S.ed, "edit-centre", `${r.centre.name}: names, Sakhas and duplicates tidied on the website (${imp.people.length} people)`);
-        E.changed.delete(cid); E.stamps.set(cid, stamp); saved.push(r.centre.name);
-      }
-      E = null; window.onbeforeunload = null;
-      done(`<div class="banner ok"><b>Saved: ${esc(saved.join(", "))}.</b> Build the event lists again (below) so the lists, chest numbers and admit cards use the tidied names.</div>`);
-      toast(`${saved.length} Centre${saved.length === 1 ? "" : "s"} saved`, "ok");
-    } catch (e) {
-      console.warn(e); btn.disabled = false; btn.textContent = "Save changes";
-      toast((saved.length ? `Saved ${saved.join(", ")}. Not saved: ` : "") + saveError(e), "bad");
+    for (const c of $$("[data-cl]:checked", view)) {
+      const k = c.dataset.cl, to = norm($(`[data-clto="${k}"]`, view).value);
+      if (k[0] === "n") { const x = T.names[+k.slice(1)]; if (to && to !== x.p.name) { x.p.name = to; n++; } }
+      else { const x = T.phones[+k.slice(1)], d = to.replace(/\s/g, ""); if (d && d !== x.p.phone) { x.p.phone = d; n++; } }
     }
+    if (n) touch();
+    redraw(n ? `${n} detail${n === 1 ? "" : "s"} cleaned – not saved yet` : "Nothing to change");
   };
 }
