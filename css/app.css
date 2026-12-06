@@ -558,3 +558,48 @@ a.btn{text-decoration:none}
 .cd-panel>*{min-width:0}
 .cd-panel-h .btn{white-space:normal;text-align:left}
 @media (max-width:600px){.cd-add-row .txt{min-width:0;width:100%}.cd-add-row .lbl{flex-direction:column;align-items:stretch;width:100%}.cd-assign .lbl{flex-direction:column;align-items:stretch;width:100%}.cd-assign .sel{width:100%}}
+
+/* ---- Centre forms → Edit entries */
+.ce-view .card{display:grid;gap:10px}
+.ce-h{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ce-h h3{margin:0;flex:1 1 auto}
+.ce-h .in{max-width:220px}
+.ce-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px}
+.ce-sub{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.ce-table{width:100%}
+.ce-table td{vertical-align:middle}
+.ce-table td[data-grp],.ce-table td[data-egrp]{white-space:nowrap}
+.ce-table .in{width:100%;min-width:64px;padding:6px 8px;font-size:13.5px}
+.ce-table input[data-f="name"]{min-width:160px}
+.ce-table input[data-f="sakha"]{min-width:120px}
+.ce-table input[type=date]{min-width:128px}
+.ce-table th,.ce-table td{padding-left:6px;padding-right:6px}
+.ce-table select.ce-person{min-width:220px}
+.ce-table tr.ce-bad td{background:var(--bad-bg)}
+.ce-table tr.ce-warn td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
+.ce-photo{display:inline-block;margin-top:3px;font-size:11.5px;color:var(--accent,var(--ink));text-decoration:underline;cursor:pointer}
+.ce-photo input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.ce-photo:focus-within{outline:2px solid var(--focus,#038883);outline-offset:2px}
+.ce-x{padding:2px 8px}
+.ce-teams{display:grid;gap:12px}
+.ce-team{border:1px solid var(--line-strong);border-radius:10px;padding:10px;display:grid;gap:8px}
+.ce-team.ce-bad{border-color:var(--bad);background:var(--bad-bg)}
+.ce-team.ce-warn{border-left:4px solid var(--warn)}
+.ce-team-h{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;align-items:end}
+.ce-team-h .ce-wide{grid-column:span 2}
+.ce-members{max-width:640px}
+.ce-issues summary{cursor:pointer;padding:6px 0}
+.ce-issues .issues div.ce-block{font-weight:600}
+.ce-issues .issues a{color:inherit;text-decoration:underline}
+@media (max-width:760px){.ce-grid{grid-template-columns:minmax(0,1fr)}.ce-team-h .ce-wide{grid-column:auto}}
+.ce-view .lbl{display:flex;gap:8px;align-items:center;font-weight:600;font-size:13.5px}
+.ce-view .lbl.col{flex-direction:column;align-items:stretch;gap:4px}
+.ce-photo{color:var(--focus)}
+.ce-picker{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ce-picker .sel{flex:0 1 420px;min-width:0}
+.ce-add{border-top:1px solid var(--line-strong);padding-top:10px;display:grid;gap:8px}
+.ce-add h4{margin:0}
+.ce-add-row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.ce-add-row .lbl.col{flex:1 1 180px;min-width:0}
+.ce-add-row .lbl.col:has(.ce-person){flex:2 1 260px}
+.ce-add-row p{flex-basis:100%;margin:0}

@@ -30,7 +30,8 @@ export const round2 = n => Math.round(n * 100) / 100;
  * lists:     [{key, ev, grp, order, entries:[{eid,id,name,gender,sakha,centre,members?}]}]
  * marks:     Map eid -> {att, j1:[], j1w, j2:[], j2w, ver}
  * intake:    Map key -> {rec, time, venue, op}
- * decisions: Map eid -> {pos, note}
+ * decisions: Map eid -> {pos, note, score?, rank?}: the committee's place for a tied entry. It counts only while that entry is
+ *            still tied at the score and rank the committee saw; if the marks change, the place follows the marks again.
  */
 export function computeAll({ lists, marks, intake, decisions, config, locks = new Map() }) {
   const minPct = Number(config.minPercent ?? 50);
@@ -81,7 +82,7 @@ export function computeAll({ lists, marks, intake, decisions, config, locks = ne
       const pct = final == null ? null : round2(final / maxTotal * 100);
       const ok = check === "OK", ver = ok && !!m.ver;
       return { L, e, m, att, t1, t2, final, pct, check, ok, ver, elig: ver && pct >= minPct,
-               rank: null, tie: false, pos: "", pts: 0, decided: false, note: (decisions.get(e.eid) || {}).note || "" };
+               rank: null, tie: false, pos: "", pts: 0, decided: false, stale: null, note: "" };
     });
 
     const elig = rows.filter(r => r.elig);
@@ -91,9 +92,12 @@ export function computeAll({ lists, marks, intake, decisions, config, locks = ne
     }
     for (const r of rows) {
       const d = decisions.get(r.e.eid);
-      if (d && d.pos) { r.pos = d.pos === "None" ? "" : d.pos; r.decided = true; }
+      // a decision settles one tie: it applies only while this entry is still tied, at the same score and rank
+      const fits = d && d.pos && r.tie && (d.score == null || d.score === r.final) && (d.rank == null || d.rank === r.rank);
+      if (fits) { r.pos = d.pos === "None" ? "" : d.pos; r.decided = true; r.note = d.note || ""; }
       else if (r.tie) r.pos = "TIE";
       else if (r.rank && r.rank <= 3) r.pos = PLACES[r.rank - 1];
+      if (!fits && d && d.pos) r.stale = d;   // marks changed after the committee decided: no longer used
       const pi = PLACES.indexOf(r.pos);
       r.pts = pi >= 0 ? Number((isTeam ? ptsTeam : ptsInd)[pi] || 0) : 0;
     }
@@ -101,6 +105,7 @@ export function computeAll({ lists, marks, intake, decisions, config, locks = ne
     const n = rows.length, absent = rows.filter(r => r.att !== "Present").length;
     const okc = rows.filter(r => r.ok).length, verc = rows.filter(r => r.ver).length;
     const ties = rows.filter(r => r.pos === "TIE").length, it = intake.get(L.key) || {};
+    const stale = rows.filter(r => r.stale);
     const started = rows.some(r => r.att === "Present" && r.check !== "Not entered");
     let status;
     if (!ncr) status = "Not in rules";
@@ -114,7 +119,7 @@ export function computeAll({ lists, marks, intake, decisions, config, locks = ne
     const places = {};
     for (const p of PLACES) places[p] = rows.filter(r => r.pos === p);
     const lock = locks.get(L.key) || null;   // results announced: marks and decisions are locked
-    const ev = { key: L.key, ev: L.ev, grp: L.grp, L, def, cr, nj, maxTotal, rows, n, absent, okc, verc, ties, status, intake: it, places, lock };
+    const ev = { key: L.key, ev: L.ev, grp: L.grp, L, def, cr, nj, maxTotal, rows, n, absent, okc, verc, ties, stale, status, intake: it, places, lock };
     events.push(ev); rowsAll.push(...rows);
   }
 

@@ -53,8 +53,11 @@ function rowLocator(sheetXml) {
   };
 }
 
-/** Map "Sheet name|row" -> {data: Uint8Array, ext, extra?}. Handles floating pictures and Excel 365 "Place in Cell" pictures. */
-export async function extractPictures(buf, JSZip) {
+/**
+ * Map "Sheet name|row" -> {data: Uint8Array, ext, extra?}. Handles floating pictures and Excel 365 "Place in Cell" pictures.
+ * namedRows(sheetName) -> Set of row numbers that hold a person: used to settle which row a photo belongs to.
+ */
+export async function extractPictures(buf, JSZip, namedRows = () => null) {
   const out = new Map();
   let zip;
   try { zip = await JSZip.loadAsync(buf); } catch { return out; }
@@ -63,7 +66,7 @@ export async function extractPictures(buf, JSZip) {
   const wb = await read("xl/workbook.xml"); if (!wb) return out;
   const wbRels = parseRels(await read("xl/_rels/workbook.xml.rels"));
   const sheets = [...wb.matchAll(/<sheet\b[^>]*>/g)].map(m => attrs(m[0]))
-    .map(a => ({ name: a.name.replace(/&amp;/g, "&"), path: resolve("xl/workbook.xml", wbRels[a["r:id"]] || "") }));
+    .map(a => ({ name: a.name.replace(/&amp;/g, "&").replace(/&apos;/g, "'").replace(/&quot;/g, '"'), path: resolve("xl/workbook.xml", wbRels[a["r:id"]] || "") }));
 
   // rich-value pictures
   let richImg = [], vmToRv = [], futToRv = [];
@@ -86,27 +89,26 @@ export async function extractPictures(buf, JSZip) {
     const xml = await read(sh.path); if (!xml) continue;
     // floating pictures
     const rels = parseRels(await read(relsPath(sh.path)));
+    const rowAt = rowLocator(xml), pics = [];
     for (const t of Object.values(rels)) {
       if (!/drawings\/drawing/.test(t)) continue;
       const dPath = resolve(sh.path, t), dXml = await read(dPath); if (!dXml) continue;
       const dRels = parseRels(await read(relsPath(dPath)));
-      const rowAt = rowLocator(xml);
       for (const a of dXml.matchAll(/<(?:\w+:)?(twoCellAnchor|oneCellAnchor|absoluteAnchor)\b[\s\S]*?<\/(?:\w+:)?\1>/g)) {
         const pos = tag => { const m = a[0].match(new RegExp(`<(?:\\w+:)?${tag}>[\\s\\S]*?<(?:\\w+:)?row>(\\d+)<\\/(?:\\w+:)?row>[\\s\\S]*?<(?:\\w+:)?rowOff>(-?\\d+)<\\/(?:\\w+:)?rowOff>`)); return m ? { row: +m[1], off: +m[2] } : null; };
-        const from = pos("from");
+        const from = pos("from"), to = pos("to");
         const emb = a[0].match(/:embed="([^"]+)"/);
         if (!from || !emb || !dRels[emb[1]]) continue;
-        // A photo belongs to the row its middle is in: Centres often paste photos a little above or below their row.
-        // A pasted photo's top-left corner is in the cell the Centre selected, so the photo belongs to that row –
-        // unless its top edge sits in the bottom half of the row (nudged down a little): then it belongs to the next row.
-        const row = Math.max(0, from.off) / 12700 > rowAt.h(from.row) / 2 ? from.row + 1 : from.row;
         const media = resolve(dPath, dRels[emb[1]]), data = await bin(media);
-        const key = `${sh.name}|${row + 1}`;
         if (!data) continue;
-        if (out.has(key)) { const x = out.get(key); x.extra = (x.extra || 0) + 1; continue; }   // two photos on one row: keep the first, report it
-        out.set(key, { data, ext: media.split(".").pop().toLowerCase() });
+        // the picture's height in points: its size, or the distance between its corners
+        const cy = Number((a[0].match(/<(?:\w+:)?ext\b[^>]*\bcy="(\d+)"/) || [])[1]) / 12700;
+        let ht = cy;
+        if (!ht && to) { ht = to.off / 12700 - from.off / 12700; for (let r = from.row; r < to.row; r++) ht += rowAt.h(r); }
+        pics.push({ row: from.row, off: Math.max(0, from.off) / 12700, ht: ht || 0, fits: to && to.row === from.row ? to.off / 12700 : 0, data, ext: media.split(".").pop().toLowerCase() });
       }
     }
+    placePictures(out, sh.name, pics, rowAt, namedRows(sh.name));
     // pictures placed in cells
     if (richImg.length) {
       for (const c of xml.matchAll(/<c\b[^>]*\bvm="(\d+)"[^>]*>/g)) {
@@ -120,6 +122,45 @@ export async function extractPictures(buf, JSZip) {
   return out;
 }
 
+/**
+ * Which row each floating photo belongs to. A pasted photo's top-left corner is in the cell the Centre selected,
+ * so it belongs to that row – unless its top edge sits in the bottom half of the row (nudged down a little):
+ * then it may belong to the next row. Two safeguards, because Centres' files vary:
+ *  - if the photos are much taller than the rows they sit in, the row heights saved in the file are not the ones
+ *    the Centre saw (Google Sheets, phone apps and some exports do this): the rows are taken to be about one photo tall;
+ *  - when the rows holding people are known, a photo goes to its own row first and moves to the next row only if
+ *    that row holds a person who has no photo yet – it never takes another person's place.
+ */
+function placePictures(out, sheet, pics, rowAt, named) {
+  if (!pics.length) return;
+  const med = a => { const b = a.filter(x => x > 0).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; };
+  const picHt = med(pics.map(p => p.ht)), unreliable = picHt > 1.5 * med(pics.map(p => rowAt.h(p.row)));
+  // the row's real height: as saved, or at least as tall as a photo that ends inside it; when the saved heights are
+  // too small for the photos, rows were really about one photo tall
+  const fitsIn = new Map(); for (const p of pics) if (p.fits) fitsIn.set(p.row, Math.max(fitsIn.get(p.row) || 0, p.fits));
+  const rowH = r => Math.max(rowAt.h(r), fitsIn.get(r) || 0, unreliable ? picHt : 0);
+  const has = r => out.has(`${sheet}|${r}`), isNamed = r => !named || named.has(r);
+  const put = (r, p) => {
+    const key = `${sheet}|${r}`;
+    if (out.has(key)) { const x = out.get(key); x.extra = (x.extra || 0) + 1; }   // two photos on one row: keep the first, report it
+    else out.set(key, { data: p.data, ext: p.ext });
+  };
+  const own = [], nudged = [];
+  for (const p of pics) (p.off > rowH(p.row) / 2 ? nudged : own).push(p);
+  for (const p of own) {
+    const r = p.row + 1;   // 1-based
+    if (named && (!isNamed(r) || has(r)) && isNamed(r + 1) && !has(r + 1) && !isNamed(r)) put(r + 1, p);
+    else put(r, p);
+  }
+  for (const p of nudged) {
+    const r = p.row + 1;
+    if (!named) { put(r + 1, p); continue; }
+    if (isNamed(r + 1) && !has(r + 1)) put(r + 1, p);
+    else if (isNamed(r) && !has(r)) put(r, p);
+    else put(r + 1, p);   // nobody free nearby: leave it on the next row, as before
+  }
+}
+
 // ---------------------------------------------------------------- the form itself
 export const FORM_SHEETS = ["Centre Details", "Team Events", "Summary & Declaration", "Lists"];
 
@@ -127,6 +168,23 @@ export const FORM_SHEETS = ["Centre Details", "Team Events", "Summary & Declarat
  * Parse and check one Centre form.
  * Returns {centre, people, entries, teams, issues, pictures} or throws an Error with a plain message.
  */
+const PHOTO_EXT = /^(jpe?g|png|gif|webp|bmp)$/i;   // what the browser can turn into a photo thumbnail
+/** The same photo next to two different names (or dates of birth) is usually one person written two ways, who would get two chest numbers. */
+function samePhoto(people, iss) {
+  const hash = b => { let h = 2166136261 >>> 0; for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0; return `${b.length}:${h}`; };
+  const by = new Map();
+  for (const p of people.values()) if (p.photo && p.photo.data) { const k = hash(p.photo.data); if (!by.has(k)) by.set(k, []); by.get(k).push(p); }
+  for (const ps of by.values()) if (ps.length > 1)
+    iss("People", "", `${ps.map(p => `${p.name}${p.dob ? ` (${p.dob.split("-").reverse().join("-")})` : ""}`).join(" and ")} have the same photo – if this is one person, write the name and date of birth the same way everywhere, or they get ${ps.length} chest numbers`);
+}   // what the browser can turn into a photo thumbnail
+/** For each sheet, the rows that have text in the name column(s): where people (and so photos) are. */
+const namedRowsOf = (wb, XLSX, cols) => name => {
+  const ws = wb.Sheets[name]; if (!ws || !ws["!ref"]) return null;
+  const R = XLSX.utils.decode_range(ws["!ref"]), set = new Set();
+  for (let r = R.s.r; r <= R.e.r; r++) for (const c of cols) { const v = ws[c + (r + 1)]; if (v && String(v.v ?? "").trim()) { set.add(r + 1); break; } }
+  return set;
+};
+
 export async function readCentreForm(buf, fileName, config, { XLSX, JSZip }) {
   const wb = XLSX.read(buf, { type: "array", cellDates: false });
   if (isSimpleForm(wb, config)) return readSimpleForm(wb, buf, fileName, config, { XLSX, JSZip });
@@ -134,7 +192,7 @@ export async function readCentreForm(buf, fileName, config, { XLSX, JSZip }) {
   const missing = [...FORM_SHEETS, ...groupSheets].filter(n => !wb.Sheets[n]);
   if (missing.length) throw new Error(`${fileName}: this is not a Kalamela Centre entry form for this year. Expected either the Centre registration form (sheets "Individuals ${(config.groups || [])[0]?.label || "Group I"}", "Individuals ${(config.groups || [])[1]?.label || "Group II"}", the team sheets and "Declaration") or the website's own entry form (missing sheets: ${missing.join(", ")}).`);
   const cell = (sh, ref) => { const c = wb.Sheets[sh][ref]; return c ? c.v : null; };
-  const pictures = JSZip ? await extractPictures(buf, JSZip) : new Map();
+  const pictures = JSZip ? await extractPictures(buf, JSZip, namedRowsOf(wb, XLSX, ["B", "C"])) : new Map();
 
   const centreName = s(cell("Centre Details", "B5")) || fileName.replace(/\.xlsx$/i, "");
   const centre = {
@@ -146,7 +204,8 @@ export async function readCentreForm(buf, fileName, config, { XLSX, JSZip }) {
   const issues = [];
   const iss = (sheet, row, msg) => issues.push({ sheet, row: row || "", msg });
   const people = new Map();
-  const keyOf = (name, dob) => `${name.toLowerCase().replace(/\s+/g, " ")}|${dob}`;
+  // the same person written with other capitals or punctuation ("RYAN C REJI", "Ryan C. Reji") is one person, as on the website
+  const keyOf = (name, dob) => `${name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}|${dob}`;
   const person = (name, gender, dob, sakha, membership, phone, pic) => {
     const k = keyOf(name, dob);
     if (!people.has(k)) people.set(k, { key: k, name, gender, dob, sakha, membership, phone, group: groupForDob(config, dob), photo: null, ind: 0, team: 0 });
@@ -172,7 +231,7 @@ export async function readCentreForm(buf, fileName, config, { XLSX, JSZip }) {
       if (!dob) flags.push("date of birth missing or not a valid date");
       else if (p.group === "none") flags.push("born outside every age group – not eligible");
       else if (p.group !== g.code) flags.push(`date of birth puts them in ${(config.groups.find(x => x.code === p.group) || {}).label || p.group}`);
-      if (!gender || !sakha || !mem) flags.push("gender, Sakha or membership no. missing");
+      if (!sakha || !mem) flags.push("Sakha or membership no. missing");   // gender is set by hand on the website, so it isn't checked
       if (phone && !/^\d{10}$/.test(phone)) flags.push("WhatsApp no. must be 10 digits");
       if (sakha && centre.sakhas.length && !centre.sakhas.includes(sakha)) flags.push(`Sakha "${sakha}" is not on the Centre's Sakha list`);
       if (def && def.gender && def.gender !== "Any" && gender && gender !== def.gender) flags.push(`${ev} is for ${def.gender.toLowerCase()} participants only`);
@@ -222,8 +281,11 @@ export async function readCentreForm(buf, fileName, config, { XLSX, JSZip }) {
   for (const p of people.values()) {
     if (p.ind > maxInd) iss(p.group === "g1" ? "Group I" : "Group II", "", `${p.name}: ${p.ind} individual events (max ${maxInd})`);
     if (!p.photo) iss("Photos", "", `${p.name}: no photo found`);
+    else if (!PHOTO_EXT.test(p.photo.ext)) iss("Photos", "", `${p.name}: the photo is a .${p.photo.ext} picture the website can't show – ask the Centre to paste it as a JPG or PNG`);
     if (p.genderClash) iss("People", "", `${p.name}: entered as male in one row and female in another – check the gender`);
   }
+  samePhoto(people, iss);
+
 
   // ---- food from the summary sheet (cell positions are on the Lists sheet)
   const where = {};
@@ -268,6 +330,7 @@ const findRow = (ws, XLSX, re) => { const R = XLSX.utils.decode_range(ws["!ref"]
 
 /** "Anna Mathew (F)" → { name: "Anna Mathew", gender: "Female" }. Centres may add (M) / (F) after a name, as the form has no gender column. */
 export function splitGender(raw) {
+  raw = String(raw || "").replace(/\s*\(\s*sub(?:st?itute)?\.?\s*\)\s*/ig, " ").trim();   // "(sub)" written after a substitute's name is not part of the name
   const m = String(raw || "").match(/^(.*?)[\s,\-–]*\(\s*(m|f|male|female)\s*\)\s*$/i) || String(raw || "").match(/^(.*?)\s+[-–]\s*(m|f|male|female)\s*$/i);
   if (!m || !m[1].trim()) return { name: String(raw || "").trim(), gender: "" };
   return { name: m[1].trim().replace(/\s+/g, " "), gender: /^f/i.test(m[2]) ? "Female" : "Male" };
@@ -275,7 +338,7 @@ export function splitGender(raw) {
 
 async function readSimpleForm(wb, buf, fileName, config, { XLSX, JSZip }) {
   const cell = (sh, ref) => { const w = wb.Sheets[sh]; const c = w && w[ref]; return c ? c.v : null; };
-  const pictures = JSZip ? await extractPictures(buf, JSZip) : new Map();
+  const pictures = JSZip ? await extractPictures(buf, JSZip, namedRowsOf(wb, XLSX, ["B"])) : new Map();
   const D = "Declaration";
   const firstCentre = () => { for (const g of config.groups || []) for (let r = 6; r <= 55; r++) { const v = s(cell(indSheet(g), "G" + r)); if (v) return v; } return ""; };
   const centreName = s(cell(D, "C7")) || firstCentre() || fileName.replace(/\.xlsx$/i, "");
@@ -290,7 +353,8 @@ async function readSimpleForm(wb, buf, fileName, config, { XLSX, JSZip }) {
   if (!sakhaCount) iss(D, 8, "Total number of Shakhas is empty – needed for the Shakha Vihitham");
 
   const people = new Map();
-  const keyOf = (name, dob) => `${name.toLowerCase().replace(/\s+/g, " ")}|${dob}`;
+  // the same person written with other capitals or punctuation ("RYAN C REJI", "Ryan C. Reji") is one person, as on the website
+  const keyOf = (name, dob) => `${name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}|${dob}`;
   const person = (name, gender, dob, sakha, membership, phone, pic) => {
     const k = keyOf(name, dob);
     if (!people.has(k)) people.set(k, { key: k, name, gender: "", dob, sakha, membership, phone, group: groupForDob(config, dob), photo: null, ind: 0, team: 0 });
@@ -376,15 +440,15 @@ async function readSimpleForm(wb, buf, fileName, config, { XLSX, JSZip }) {
 
   // ---- per-person checks
   const maxInd = Number(config.maxIndividualEvents ?? 4);
-  let noGender = 0;
   for (const p of people.values()) {
     if (p.ind > maxInd) iss(p.group === "g1" ? indSheet(config.groups[0]) : indSheet(config.groups[1] || config.groups[0]), "", `${p.name}: ${p.ind} individual events (max ${maxInd})`);
     if (!p.photo) iss("Photos", "", `${p.name}: no photo found`);
+    else if (!PHOTO_EXT.test(p.photo.ext)) iss("Photos", "", `${p.name}: the photo is a .${p.photo.ext} picture the website can't show – ask the Centre to paste it as a JPG or PNG`);
     else if (p.photo.extra) iss("Photos", "", `${p.name}: ${p.photo.extra + 1} photos on the same row – check that the right photo is next to their name`);
     if (p.genderClash) iss("People", "", `${p.name}: in both male and female events – check`);
-    if (p.ind && !p.gender) noGender++;
   }
-  if (noGender) iss("People", "", `${noGender} participant(s) in individual events have no gender on the form (it has no gender column; only solo songs and Margamkali show it). Ask the Centre to add (M) or (F) after each name and upload again, or set it under Entries → Participants before results – Kalaprathibha / Kalathilakam need it.`);
+  // A missing gender is not an issue: the form has no gender column, and gender is set by hand under Entries → Participants.
+  samePhoto(people, iss);
 
   // ---- food
   const num = v => (typeof v === "number" ? v : Number(v) || 0);

@@ -72,21 +72,27 @@ service cloud.firestore {
                           // while live, the scoring rules can't be changed (only the owner can)
                           && (resource.data.phase != 'live' || request.resource.data.config == resource.data.config)));
         // only the Diocese account can take a live year back to setup or reopen an archived year
+      allow update: if isChief() && resource.data.phase == 'setup'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['listsBuiltAt', 'updatedBy', 'updatedAt']);
+        // the chief tabulator can only record when the event lists were last built
       allow delete: if isOwner() && resource.data.phase == 'setup';
 
-      // Centre forms, participants and event lists: changed only while in setup
+      // Centre forms, participants and event lists: changed only while in setup.
+      // Admins and the chief tabulator can correct a Centre's entries and build the event lists;
+      // only admins can remove a whole Centre.
       // Personal details (dates of birth, phone numbers, photos) are visible only to the chief tabulator and admins
       match /centres/{id} {
         allow read: if isChief();
-        allow write: if isAdmin() && inSetup(ed);
+        allow create, update: if isChief() && inSetup(ed);
+        allow delete: if isAdmin() && inSetup(ed);
       }
       match /participants/{id} {
         allow read: if isChief();
-        allow write: if isAdmin() && inSetup(ed);
+        allow write: if isChief() && inSetup(ed);
       }
       match /lists/{id} {
         allow read: if isMember();
-        allow write: if isAdmin() && inSetup(ed);
+        allow write: if isChief() && inSetup(ed);
       }
 
       // Fees received from each Centre (recorded until the year is archived)
@@ -148,8 +154,10 @@ service cloud.firestore {
       match /decisions/{eid} {
         allow read: if isMember();
         allow create, update: if isChief() && notArchived(ed) && !locked(ed, eid)
-          && request.resource.data.keys().hasOnly(['pos', 'note', 'by', 'name'])
+          && request.resource.data.keys().hasOnly(['pos', 'note', 'score', 'rank', 'by', 'name'])
           && request.resource.data.pos in ['1st', '2nd', '3rd', 'None']
+          && (!('score' in request.resource.data) || request.resource.data.score is number)
+          && (!('rank' in request.resource.data) || request.resource.data.rank is int)
           && (!('note' in request.resource.data) || (request.resource.data.note is string && request.resource.data.note.size() <= 300))
           && request.resource.data.by == myEmail();
         allow delete: if isChief() && notArchived(ed) && !locked(ed, eid);

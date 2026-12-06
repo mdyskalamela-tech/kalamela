@@ -79,7 +79,7 @@ Each person sees only the areas their role allows. Admins start in Entries while
 | Role | Can do |
 |---|---|
 | **Admin** | Everything: years, rules, Centre forms, team list, clearing practice data |
-| **Chief tabulator** | Tabulation, committee tie decisions, participant list and admit cards, backups |
+| **Chief tabulator** | Tabulation, committee tie decisions, correcting Centres' entries and building the event lists (while setting up), participant list and admit cards, backups |
 | | *Only admins and the chief tabulator can see personal details (dates of birth, phone numbers, photos).* |
 | **Tabulator** | Intake ticks, marks entry, verification |
 | **Stage manager** | Their stage's running order (Start / Mark completed) and Present / Absent for each entry. Cannot see marks or personal details |
@@ -88,7 +88,7 @@ Each person sees only the areas their role allows. Admins start in Entries while
 People sign in with their own Google (Gmail) account. Add the exact Gmail address under **Team & roles**. Remove people after the Kalamela.
 
 ### Year phases
-- **Setting up**: Centre forms can be imported and event lists rebuilt; practice marks can be cleared.
+- **Setting up**: Centre forms can be imported or corrected on the website, and event lists rebuilt; practice marks can be cleared.
 - **Live**: the day itself. Entries are locked. Marks can be entered but can never be bulk-deleted. Only the Diocese account can switch a live year back to Setting up, and the scoring rules are locked.
 - **Archived**: read-only for everyone. Only the Diocese account can reopen it.
 
@@ -106,14 +106,26 @@ People sign in with their own Google (Gmail) account. Add the exact Gmail addres
 **2. Entries (Oct–Nov)**
 - Send the Centre entry form to every Centre with the notice.
 - As forms arrive: **Centre forms → Upload**. Read the issues listed for each Centre, ask the Centre to fix and resend, and upload again; the new upload replaces the old one.
-  - The registration form has **no gender column**. Gender comes from the solo songs (Male/Female) and Margamkali (girls), and from **(M)** or **(F)** written after a name (e.g. "Anna Mathew (F)"). Kalaprathibha / Kalathilakam need everyone's gender, so either ask Centres to add (M)/(F) after each name, or set it under **Entries → Participants** (see step 3).
+  - The registration form has **no gender column**, so a missing gender is **not** listed as an issue on upload. Gender is added by hand under **Entries → Participants** (see step 3) or in the editors. The site still fills it in where the form shows it: solo songs (Male/Female), Margamkali (girls), or **(M)**/**(F)** after a name. Kalaprathibha / Kalathilakam need everyone's gender before results.
   - Fees: the website counts the Shakha Vihitham from **"Total number of Shakhas"** on the form's Declaration, even where the form itself shows Rs. 0 for it.
-  - Photos: a photo belongs to the row its top-left corner is on. If two photos land on one row, the issues list says so: check that Centre's photos.
+  - Photos: a photo belongs to the row its top-left corner is on; one nudged a little below its row goes to the next person only if that person has no photo yet. Forms saved by Google Sheets, phone apps or other spreadsheet programs often record row heights smaller than the photos; the website allows for that. If two photos land on one row, or a photo is in a format it can't show (not JPG/PNG), the issues list says so.
+  - **Same photo, two names**: if one photo appears next to two different spellings or dates of birth (e.g. "Allen Thomas" and "Allen Mathew Thomas"), the issues list says so. That is usually one person who would otherwise get two chest numbers: correct it with **Edit entries** (remove the duplicate person and put their entries on the right one) or ask the Centre to fix the form. Capitals, dots and "(sub)" after a name are ignored, so "RYAN C REJI" and "Ryan C. Reji" with the same date of birth are already one person.
+- **Correcting a Centre without a new Excel file**: **Centre forms → Edit entries** next to the Centre (admins and the chief tabulator, while the year is *Setting up*). You can:
+  - correct a person's name, gender, date of birth, Sakha, membership no., WhatsApp no. or photo; add or remove a person
+  - add, change or remove individual entries (event, place at Centre, who)
+  - change a team's event, place, Sakha or song, and add, remove or swap members and substitutes
+  - correct the Centre's Sakhas, Shakha count (for the fee) and food numbers
+
+  The screen checks everything with the same rules as an upload as you type. Problems in red must be fixed before saving (an entry with nobody chosen, the same person twice); the others are warnings that are kept in the Centre's issues list. **Save changes** works like uploading that Centre's form again: **chest numbers and photos stay**, also when a name or date of birth is corrected. A person whose corrected date of birth moves them to the other age group gets a new chest number in that group's range at the next build. Unsaved changes stay if you open another screen and come back.
+  - **Edit by event** (button on **Centres received**) does the same one event at a time, like the event-wise registration list: pick an event and group (or use ‹ ›), and you see every Centre's entries with chest numbers. Change a place, a name or a gender, remove an entry, or **Add an entry** (choose the Centre, then the person, or **+ New person…** with name, date of birth, gender and Sakha). For team events, change members and roles, add or remove a team. Changes across several events and Centres are kept until you press **Save changes**, which saves each changed Centre. If someone else changed one of those Centres in the meantime, that save is refused rather than overwriting their work: close the screen and open it again.
+  - After saving, the Centre shows **edited** and the build box says which Centres changed since the last build. **Build the event lists again** so the lists, chest numbers and admit cards include the changes, and reprint any admit card that changed.
+  - A Centre corrected here and then **uploaded again** from Excel is replaced by the upload, so make later corrections in one place.
+  - Uploading forms, removing a whole Centre and recording fees stay with admins.
 - Record fees received in the **Paid** column.
 
 **3. After the entry deadline**
-- **Centre forms → Build event lists and chest numbers.** Chest numbers start at 1001 (Group I) and 2001 (Group II). Building again later keeps the numbers already given.
-- **Entries → Participants & admit cards**: if a yellow box says some participants have no gender, click **Show only these** and choose Male or Female for each (admins, while the year is being set up). It is saved at once and used in the results; no rebuild needed. A gender set here is kept if the Centre's form is uploaded again.
+- **Centre forms → Build event lists and chest numbers** (admins or the chief tabulator). Chest numbers start at 1001 (Group I) and 2001 (Group II). Building again later keeps the numbers already given.
+- **Entries → Participants & admit cards**: if a yellow box says some participants have no gender, click **Show only these** and choose Male or Female for each (admins and the chief tabulator, while the year is being set up). It is saved at once and used in the results; no rebuild needed. A gender set here is kept if the Centre's form is uploaded again.
 - **Entries → Participants & admit cards → Download admit cards (PDF).** You get 8 cards per A4 page, ready to print and cut. Each card has the Kalamela name, date and venue, the photo, chest number, group and events, but no name, Sakha or Centre. To print one Centre's cards, type the Centre's name in the search box first, then download. Print **Event lists** for stage managers.
 - **Settings → Schedule → Auto-plan**: set the options and press **Auto-plan the schedule**. It fills in the stages and rooms, the running order and the planned times from the event lists. Nobody is put in two events at the same time (team members included).
   - **Stages available**: the most stages you can run at once. **Rooms**: halls for written and drawing events (0 = run them on the stages).
@@ -194,7 +206,7 @@ People: 1 chief tabulator, 1 intake desk, pairs of operator + verifier (about on
 2. **Operator**: **Marks entry → pick the event.** Type each judge's marks in the order of the judging sheet (A, B, C…) and each judge's written total. Press **Enter** to jump to the next box. Rows save by themselves (green dot). Mark absentees under Attendance.
 3. **The Check column must say OK.** It flags missing marks, marks above the maximum, and a judge whose written total doesn't match the marks. Ask the judge to confirm and initial any correction on paper.
 4. **Verifier** (a different person from the operator): read every number on screen back against the paper, then tick **Verified**. The website doesn't let anyone verify marks they entered themselves; their Verified box stays greyed out. Under each row's **Check** you can see who entered it and who verified it, with the time. If anyone changes a mark afterwards, the tick clears, that person becomes "entered by", and someone else must verify again.
-5. **Ties** for 1st, 2nd or 3rd show as **TIE**. The chief tabulator takes them to the committee and records the decision under **Results & ties**.
+5. **Ties** for 1st, 2nd or 3rd show as **TIE**. The chief tabulator takes them to the committee and records the decision under **Results & ties**. A decision settles that tie only: if the marks of a tied entry are corrected afterwards, the places follow the marks again, and **Results & ties** and the Overview warn that the old decision is no longer used (if the entries are still tied at a different score, the committee decides again). Press **Clear old decisions** once checked.
 6. When **Control** says **All events are ready**, release results: **Result slip** (one event, printable), **All results**, **Scoreboard** (Projector size), **Prathibha & Thilakam**.
 7. **Lock each result once it is announced.** On the **Result slip**, the chief tabulator clicks **Mark as announced and lock**. After that, nobody can change that event's marks or tie decisions; the screens show **Announced** and who locked it. If a real mistake is found, the chief tabulator clicks **Unlock for a correction…**, writes the reason (kept in the audit log), fixes it, gets it verified again, re-announces and locks again.
 8. **Every hour**: **Backup & audit → Download Excel backup** on the chief tabulator's laptop.

@@ -18,6 +18,20 @@ Use a staging copy and test with real test accounts for each role. Do not use th
 - [ ] Year selector and phase badge remain usable at desktop and phone widths.
 - [ ] No horizontal page overflow at 320px, 375px, 768px and desktop widths.
 
+### Centre forms → Edit entries
+- [ ] Admin and chief tabulator see Centre forms; tabulators, viewers and stage managers don't. Chief sees no upload, no Remove and read-only Paid boxes.
+- [ ] Edit entries opens the Centre's people, entries and teams with chest numbers and photos.
+- [ ] Correct a name and date of birth, save, build again: same chest number, new name on the event list and admit card.
+- [ ] Add a person and an entry, save, build: the person gets a chest number and appears in the event list.
+- [ ] Remove a person: their entries and team places go too (after a confirmation).
+- [ ] An entry with nobody chosen blocks saving; warnings don't. Clicking a problem jumps to its row.
+- [ ] Leaving and coming back keeps unsaved edits; ← Centre forms asks before discarding.
+- [ ] After a save the build box names the changed Centre until the lists are built again.
+- [ ] When the year is Live the button says View entries and nothing can be changed.
+- [ ] Tie → committee decides 1st/2nd → tabulator corrects a tied entry's marks: places follow the new marks, and Results & ties shows the old decision as no longer used.
+- [ ] Edit by event: each event and group shows every Centre's entries; ‹ › step through events; changes in several events are kept until Save.
+- [ ] Edit by event: add an existing person and a + New person; change a place; edit a team's members; save; only those Centres change; build gives the new person a chest number.
+
 ### Overview dashboard
 - [ ] Counts match Control and Results for the selected year.
 - [ ] Live operations matches what stage managers have started and marked on their Stage screens.

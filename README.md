@@ -28,6 +28,7 @@ For setup and yearly use, read **ADMIN_GUIDE.md** first. This section is for who
 | `js/app.js` | App shell, roles, navigation and the tabulation/results screens |
 | `js/admin.js` | Centre forms, participants and admit cards, rules editor, years, team & roles, backup & audit |
 | `js/stage.js` | Schedule screen (stages/rooms, running order, planned times), Stage screen for stage managers, and the data published for participants |
+| `js/entries.js` | Centre forms → Edit entries (one Centre) and Edit by event (every Centre, one event at a time): loads saved Centres into an editor, checks it with the upload's rules, and saves it the same way as an upload (chest numbers and photos kept) |
 | `js/importer.js` | Reads a Centre's Excel form: the Centre registration form (sheets "Individuals Group I/II", one sheet per team, "Declaration") or the website's own entry form; checks it against the rules; extracts photos |
 | `js/autoplan.js` | Auto-plan: builds a schedule from the event lists (no participant clashes; First → Middle → Last on every stage; lunch; buffers). Pure functions, no screen or database |
 | `me.html`, `js/me.js` | "My Kalamela": public page for participants (no sign-in) – their events, stages, times, live stage progress and where to go next |
@@ -70,8 +71,10 @@ editions/{year}/audit/{auto}        every marks save, decision, import and phase
 - Results announced: `locks/{eventKey}` (chief tabulator only, server-timestamped). While it exists the rules refuse any change to that event's marks and decisions. Unlocking deletes it; both are in the audit log with the reason.
 - Four eyes on marks: whoever changes marks or attendance is recorded as `enteredBy` (with server time), and verification is cleared. Only a *different* person can set `ver`, stamped as `verBy`/`verAt`; a verify save can't change the marks or who entered them. The screens show both names under each row's Check.
 - Personal details (participants, Centre forms, payments) are readable only by chief tabulators and admins; tabulators and viewers see only names, Sakhas and Centres in the event lists.
+- Centre forms, participants and event lists can be written only while the year is Setting up, by admins and the chief tabulator (who corrects entries on the website and builds the lists). Only admins can remove a whole Centre. The chief can change one field of the year document: `listsBuiltAt`.
 - Only the owner can move a year from Live back to Setting up, or reopen an archived year.
 - While a year is Live, the scoring rules (`config`) can't be changed except by the owner.
+- A tie decision stores the score and rank of the tie it settles (`score`, `rank`); it counts only while the entry is still tied at that score and rank, so corrected marks always win over an old decision.
 - Intake, decision, payment and audit documents only accept their expected fields; marks lists are capped at 10 criteria.
 - A role change or removal applies to an open session immediately.
 - The audit log can't be edited or deleted by anyone, including the owner.

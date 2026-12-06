@@ -52,7 +52,7 @@ const AREAS = [
   { id: "settings", label: "Settings", hint: "Rules, years, team, backup" },
 ];
 const VIEWS = [
-  { id: "centres", label: "Centre forms", area: "entries", roles: ADM, fn: v => Admin.vCentres(v, ctx) },
+  { id: "centres", label: "Centre forms", area: "entries", roles: CHIEF, fn: v => Admin.vCentres(v, ctx) },
   { id: "people", label: "Participants & admit cards", area: "entries", roles: CHIEF, fn: v => Admin.vPeople(v, ctx) },
   { id: "lists", label: "Event lists", area: "entries", roles: TAB, fn: vLists },
   { id: "overview", label: "Overview", area: "tabulation", roles: ALL, fn: vOverview },
@@ -228,7 +228,7 @@ function renderNotice() {
   const n = $("#notice"); n.innerHTML = bits.join(""); n.style.cssText = bits.length ? "display:grid;gap:8px;margin-bottom:14px" : "display:none";
 }
 function noData(view) {
-  view.innerHTML = `<div class="panel empty"><b>No event lists yet</b><span>${can.admin() ? "Import the Centre forms and build the event lists under Admin → Centre forms." : "The admin imports the Centre forms and builds the event lists first."}</span>${can.admin() ? '<a class="btn" href="#centres">Open Centre forms</a>' : ""}</div>`;
+  view.innerHTML = `<div class="panel empty"><b>No event lists yet</b><span>${can.chief() ? "Import the Centre forms and build the event lists under Entries → Centre forms." : "The admin imports the Centre forms and builds the event lists first."}</span>${can.chief() ? '<a class="btn" href="#centres">Open Centre forms</a>' : ""}</div>`;
 }
 const eventOptions = sel => S.R.events.map(e => `<option value="${esc(e.key)}" ${e.key === sel ? "selected" : ""}>${esc(e.ev)} · ${esc(gl(e.grp))} — ${esc(e.status)}${e.lock ? " · announced" : ""}</option>`).join("");
 const lockChip = e => e.lock ? ` <span class="pill s-locked" title="Announced${e.lock.at ? " at " + hhmm(e.lock.at) : ""}">Announced</span>` : "";
@@ -286,6 +286,8 @@ function vOverview(view) {
     if (errs) attn.push(["alert", `${errs} event${errs === 1 ? "" : "s"} with marks missing or to correct`, "entry"]);
     if (ver) attn.push(["results", `${ver} event${ver === 1 ? "" : "s"} waiting for verification`, "entry"]);
     if (ties) attn.push(["people", `${ties} tie${ties === 1 ? "" : "s"} to be resolved by the committee`, "results"]);
+    const stale = S.R.events.filter(e => e.stale.length).length;
+    if (stale) attn.push(["alert", `${stale} event${stale === 1 ? "" : "s"} with a committee decision that no longer matches the marks`, "results"]);
     // events running behind: on the Kalamela day, still pending 15 minutes after their planned start
     const today = new Date(), iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
     if (cfg().eventDate === iso && S.plan && S.plan.items) {
@@ -549,19 +551,23 @@ const holder = rows => rows.length ? rows.map(r => `${esc(r.e.id)} · ${esc(r.e.
 function vResults(view) {
   if (!S.R.events.length) return noData(view);
   const tieEvents = S.R.events.filter(e => e.rows.some(r => r.tie));
+  const staleEvents = S.R.events.filter(e => e.stale.length);
   const decideAll = can.chief() && !archived();
   const ties = tieEvents.map(e => {
     const tied = e.rows.filter(r => r.tie).sort((a, b) => b.final - a.final), decide = decideAll && !e.lock;
     return `<div class="tiebox"><h3>${esc(e.ev)} · ${esc(gl(e.grp))} ${e.status === "Tie – committee" ? pill("Tie – committee") : '<span class="pill s-ready">Decided</span>'}${lockChip(e)}</h3>
       <div class="scroll"><table><thead><tr><th>Chest</th><th>Name</th><th>Centre</th><th class="c">Final</th><th class="c">Rank</th><th>Committee decision</th><th>Reason / note</th></tr></thead><tbody>
-      ${tied.map(r => { const d = S.decisions.get(r.e.eid) || {}; return `<tr data-eid="${esc(r.e.eid)}"><td class="num">${esc(r.e.id)}</td><td>${esc(r.e.name)}</td><td>${esc(r.e.centre)}</td><td class="c num"><b>${fmt(r.final)}</b></td><td class="c num">${r.rank}</td>
+      ${tied.map(r => { const d = r.decided ? S.decisions.get(r.e.eid) || {} : {}; return `<tr data-eid="${esc(r.e.eid)}" data-score="${esc(r.final)}" data-rank="${esc(r.rank)}"><td class="num">${esc(r.e.id)}</td><td>${esc(r.e.name)}</td><td>${esc(r.e.centre)}</td><td class="c num"><b>${fmt(r.final)}</b></td><td class="c num">${r.rank}</td>
         <td><select class="in" data-f="pos" ${decide ? "" : "disabled"} aria-label="Decision for ${esc(r.e.id)}"><option value="">— decide —</option>${["1st", "2nd", "3rd", "None"].map(p => `<option ${d.pos === p ? "selected" : ""}>${p}</option>`).join("")}</select></td>
-        <td><input class="in" data-f="note" size="22" value="${esc(d.note || "")}" ${decide ? "" : "disabled"} placeholder="e.g. higher Voice marks" aria-label="Reason">${d.by ? `<div class="small muted" title="${esc(d.by)}">Recorded by ${d.by === S.user.email ? "you" : shortName(d.name, d.by)}</div>` : ""}</td></tr>`; }).join("")}
+        <td><input class="in" data-f="note" size="22" value="${esc(d.note || "")}" ${decide ? "" : "disabled"} placeholder="e.g. higher Voice marks" aria-label="Reason">${d.by ? `<div class="small muted" title="${esc(d.by)}">Recorded by ${d.by === S.user.email ? "you" : shortName(d.name, d.by)}</div>` : ""}${r.stale ? `<div class="small warn-text">Earlier decision (${esc(r.stale.pos)}) was for a different score or rank – decide again.</div>` : ""}</td></tr>`; }).join("")}
       </tbody></table></div></div>`;
   }).join("");
   view.innerHTML = `<div class="view">
     <div class="vhead"><div><h2>Results &amp; ties</h2><p>A tie is flagged only when it affects 1st, 2nd or 3rd. Take it to the committee; the chief tabulator then records the decided place for each tied entry. "None" means no place.</p></div>
       <div class="actions"><button class="btn" id="dlRes">Download (.xlsx)</button></div></div>
+    ${staleEvents.length ? `<div class="banner warn" id="staleBox" style="display:grid;gap:6px"><div><b>Marks changed after the committee decided.</b> These decisions are no longer used: the places now follow the marks${staleEvents.some(e => e.ties) ? " (or the entries are tied again and need a new decision)" : ""}. Check the result before announcing.</div>
+      ${staleEvents.map(e => `<div class="small">${esc(e.ev)} · ${esc(gl(e.grp))}: ${e.stale.map(r => `${esc(r.e.id)} ${esc(r.e.name)} – decided ${esc(r.stale.pos)}${r.stale.score != null ? ` at ${fmt(r.stale.score)}` : ""}, now ${r.final == null ? "no final score" : fmt(r.final)}${r.pos ? ` → ${esc(r.pos)}` : ""}`).join("; ")}
+        ${decideAll && !e.lock ? ` <button class="btn" data-clearstale="${esc(e.key)}" style="padding:2px 8px">Clear old decisions</button>` : ""}</div>`).join("")}</div>` : ""}
     ${tieEvents.length ? `<div style="display:grid;gap:10px">${!can.chief() ? '<div class="banner info small">Only the chief tabulator or an admin can record committee decisions.</div>' : ""}${ties}</div>` : '<div class="banner ok">No ties affecting 1st, 2nd or 3rd so far.</div>'}
     <div class="panel scroll"><table><thead><tr><th>Event</th><th>Group</th><th>Status</th><th>1st</th><th>2nd</th><th>3rd</th></tr></thead><tbody>
       ${S.R.events.map(e => `<tr><td>${esc(e.ev)}</td><td class="muted">${esc(gl(e.grp))}</td><td>${pill(e.status)}${lockChip(e)}</td>${["1st", "2nd", "3rd"].map(p => `<td>${holder(e.places[p])}</td>`).join("")}</tr>`).join("")}
@@ -569,10 +575,20 @@ function vResults(view) {
   view.querySelectorAll(".tiebox").forEach(box => box.addEventListener("change", ev => {
     const tr = ev.target.closest("tr[data-eid]"); if (!tr) return;
     const eid = tr.dataset.eid, pos = tr.querySelector('[data-f="pos"]').value, note = tr.querySelector('[data-f="note"]').value.trim();
-    if (pos) S.decisions.set(eid, { pos, note }); else S.decisions.delete(eid);
+    // the decision remembers the score and rank it settles, so it stops counting if the marks change later
+    const score = Number(tr.dataset.score), rank = Number(tr.dataset.rank), data = pos ? { pos, note, score, rank } : null;
+    if (data) S.decisions.set(eid, data); else S.decisions.delete(eid);
     renderAll();
-    enqueue("dec-" + eid, () => D.saveDecision(S.ed, eid, pos ? { pos, note } : null)).then(() => toast(pos ? "Decision saved" : "Decision cleared")).catch(handleWriteError);
+    enqueue("dec-" + eid, () => D.saveDecision(S.ed, eid, data)).then(() => toast(pos ? "Decision saved" : "Decision cleared")).catch(handleWriteError);
   }));
+  view.querySelectorAll("[data-clearstale]").forEach(b => b.onclick = () => {
+    const e = S.R.byKey.get(b.dataset.clearstale); if (!e) return;
+    for (const r of e.stale) {
+      const eid = r.e.eid; S.decisions.delete(eid);
+      enqueue("dec-" + eid, () => D.saveDecision(S.ed, eid, null)).catch(handleWriteError);
+    }
+    renderAll(); toast("Old decisions cleared");
+  });
   $("#dlRes").onclick = () => downloadXlsx(`Kalamela_${S.ed}_Results.xlsx`, [resultsSheet()]);
 }
 export function resultsSheet() {
@@ -686,7 +702,7 @@ function vAwards(view) {
       </tbody></table></div>`;
   };
   const noGender = S.R.people.filter(p => !p.gender && p.pts > 0);
-  const warn = noGender.length ? `<div class="banner warn" style="display:block"><b>${noGender.length} participant(s) with points have no gender</b> and are not counted for either award: chest ${noGender.map(p => esc(p.id)).join(", ")}. An admin sets it under Entries → Participants.</div>` : "";
+  const warn = noGender.length ? `<div class="banner warn" style="display:block"><b>${noGender.length} participant(s) with points have no gender</b> and are not counted for either award: chest ${noGender.map(p => esc(p.id)).join(", ")}. An admin or the chief tabulator sets it under Entries → Participants.</div>` : "";
   view.innerHTML = `<div class="view">${warn}<div class="vhead"><div><h2>Kalaprathibha &amp; Kalathilakam</h2><p>Highest individual-event points (team events not counted), minimum ${minPts} points.</p></div><div class="actions">${printBtn()}</div></div>
     <div class="award">${card("Kalaprathibha (male)", "Male")}${card("Kalathilakam (female)", "Female")}</div></div>`;
   wirePrint(view);

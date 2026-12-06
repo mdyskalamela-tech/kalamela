@@ -5,6 +5,7 @@ import { LOGO_JPEG } from "./logo.js";
 import { $, $$, esc, toast, fmtDate, fmtTime, downloadXlsx, downloadText, makeThumb, confirmBox } from "./util.js";
 import { slug, listKey, eventIndex, eventDef, LETTERS } from "./compute.js";
 import { readCentreForm } from "./importer.js";
+import { startEdit, vEditCentre, startEventEdit, vEditEvent, editingCentre, stopEdit } from "./entries.js";
 import { DEFAULT_CONFIG } from "./defaults.js";
 import { SITE_NAME, ORG_NAME } from "./config.js";
 
@@ -14,24 +15,34 @@ const fail = e => { console.error(e); toast(e && e.code === "permission-denied" 
 
 // ================================================================ CENTRE FORMS
 let pending = [];   // parsed forms waiting to be saved
-let buildMsg = "";
+let buildMsg = "", editMsg = "";
+const ms = t => (t && typeof t.toMillis === "function" ? t.toMillis() : t ? Date.parse(t) || 0 : 0);
 export function vCentres(view, ctx) {
   const { S, cfg, phase, D } = ctx;
   ctx.watchPeople();
-  const setup = phase() === "setup";
+  const setup = phase() === "setup", isAdmin = ctx.can.admin();
+  // editing one Centre's entries: the editor takes over this screen until it is saved or closed
+  const ed = editingCentre();
+  if (ed && (ed.ed !== S.ed || (ed.mode === "centre" && !S.centres.has(ed.cid)))) stopEdit();
+  else if (ed) {
+    view.dataset.keep = "1"; view._refresh = () => {};   // never redraw over unsaved edits
+    const back = msg => { editMsg = msg; window.scrollTo(0, 0); vCentres(view, ctx); };
+    return ed.mode === "event" ? vEditEvent(view, { ...ctx, centreDocs }, back) : vEditCentre(view, { ...ctx, centreDocs }, back);
+  }
   view.dataset.keep = "1";
   view.innerHTML = `<div class="view">
-    <div class="vhead"><div><h2>Centre forms</h2><p>Upload each Centre's filled Excel form. The site checks it against this year's rules, keeps the photos, and lists anything the Centre must fix. Uploading a Centre again replaces its earlier form.</p></div></div>
+    <div class="vhead"><div><h2>Centre forms</h2><p>${isAdmin ? "Upload each Centre's filled Excel form. The site checks it against this year's rules, keeps the photos, and lists anything the Centre must fix. Uploading a Centre again replaces its earlier form. " : ""}To correct entries on the website, use Edit entries next to a Centre, or Edit by event to go through every Centre's entries one event at a time. Save, then build the event lists again.</p></div></div>
     ${setup ? "" : `<div class="banner info">This year is ${esc(phaseName(phase()))}. Centre forms and event lists are locked. To change them, switch the year back to Setting up under Years.</div>`}
-    <section class="card"><h3>1. Upload Centre forms</h3>
+    <div id="editMsg">${editMsg}</div>
+    ${isAdmin ? `<section class="card"><h3>1. Upload Centre forms</h3>
       <p>Choose one or several .xlsx files. Nothing is saved until you press Save for each Centre.</p>
       <input type="file" id="cf" accept=".xlsx" multiple aria-label="Centre forms (.xlsx)" ${setup ? "" : "disabled"}>
-      <div id="pending" style="display:grid;gap:10px"></div></section>
-    <section class="card"><h3>2. Centres received</h3><div id="centresTable"></div></section>
-    <section class="card"><h3>3. Build event lists and chest numbers</h3>
+      <div id="pending" style="display:grid;gap:10px"></div></section>` : `<div id="pending" hidden></div>`}
+    <section class="card"><div class="ce-h"><h3>${isAdmin ? "2. " : ""}Centres received</h3><button class="btn" id="byEvent" disabled>${setup ? "Edit by event" : "View by event"}</button></div><div id="centresTable"></div></section>
+    <section class="card"><h3>${isAdmin ? "3. " : ""}Build event lists and chest numbers</h3>
       <p>Run this after all Centre forms are in. Group chest numbers start at 1001, 2001… in Centre, Sakha and name order. Numbers already given are kept if you build again, so printed admit cards stay valid.</p>
       <div id="buildBox"></div></section></div>`;
-  $("#cf").onchange = async ev => {
+  if ($("#cf")) $("#cf").onchange = async ev => {
     const files = [...ev.target.files]; ev.target.value = "";
     for (const f of files) {
       try {
@@ -68,17 +79,20 @@ export function vCentres(view, ctx) {
     const due = c => (c.entries?.length || 0) * (fees.individual || 0) + (c.teams?.length || 0) * (fees.team || 0) + sakhasOf(c) * (fees.sakha || 0);
     const tot = cs.reduce((a, [, c]) => ({ p: a.p + (c.counts?.people || 0), e: a.e + (c.entries?.length || 0), t: a.t + (c.teams?.length || 0), f: a.f + (c.food?.total || 0), d: a.d + due(c), paid: a.paid + Number(S.payments.get(c.__id)?.amount || 0) }), { p: 0, e: 0, t: 0, f: 0, d: 0, paid: 0 });
     const el = $("#centresTable"); if (!el) return;
+    const be = $("#byEvent");
+    if (be) { be.disabled = !(cs.length && S.loaded.participants); be.onclick = () => { if (!S.loaded.participants) return; editMsg = ""; startEventEdit(ctx); vCentres(view, ctx); window.scrollTo(0, 0); }; }
     if (!cs.length) { el.innerHTML = `<p>No Centre forms saved yet.</p>`; return; }
     el.innerHTML = `<div class="scroll"><table><thead><tr><th>Centre</th><th>Saved</th><th class="c">People</th><th class="c">Entries</th><th class="c">Teams</th><th class="c">Photos</th><th class="c">Issues</th><th class="c">Food</th><th class="c">Fee due (Rs.)</th><th>Paid (Rs.)</th><th></th></tr></thead><tbody>
       ${cs.map(([id, c]) => `<tr data-id="${esc(id)}"><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.file || "")}</div></td><td class="small">${esc(fmtTime(c.importedAt))}</td>
         <td class="c num">${c.counts?.people ?? ""}</td><td class="c num">${c.entries?.length ?? ""}</td><td class="c num">${c.teams?.length ?? ""}</td><td class="c num">${c.counts?.photos ?? ""}</td>
         <td class="c">${c.issues?.length ? `<button class="btn" data-iss="${esc(id)}" style="padding:2px 8px">${c.issues.length}</button>` : '<span class="chip ok">0</span>'}</td>
         <td class="c num">${c.food?.total || 0}</td><td class="c num">${due(c)}</td>
-        <td><input class="in" data-paid="${esc(id)}" size="7" inputmode="numeric" value="${esc(S.payments.get(id)?.amount ?? "")}" aria-label="Paid by ${esc(c.name)}" ${phase() === "archived" ? "disabled" : ""}></td>
-        <td>${setup ? `<button class="btn danger" data-rm="${esc(id)}" style="padding:2px 8px">Remove</button>` : ""}</td></tr>
+        <td><input class="in" data-paid="${esc(id)}" size="7" inputmode="numeric" value="${esc(S.payments.get(id)?.amount ?? "")}" aria-label="Paid by ${esc(c.name)}" ${phase() === "archived" || !isAdmin ? "disabled" : ""}></td>
+        <td class="nowrap">${c.editedOnSite ? '<span class="chip small" title="Last saved from the website editor">edited</span> ' : ""}<button class="btn" data-edit="${esc(id)}" style="padding:2px 8px" ${S.loaded.participants ? "" : "disabled"}>${setup ? "Edit entries" : "View entries"}</button>${setup && isAdmin ? ` <button class="btn danger" data-rm="${esc(id)}" style="padding:2px 8px">Remove</button>` : ""}</td></tr>
         <tr data-issrow="${esc(id)}" hidden><td colspan="11"><div class="issues">${(c.issues || []).map(x => `<div class="${x.sheet === "Photos" ? "photo" : ""}">${esc(x.sheet)}${x.row ? " row " + esc(x.row) : ""}: ${esc(x.msg)}</div>`).join("")}</div></td></tr>`).join("")}
       <tr><td><b>Total</b></td><td></td><td class="c num"><b>${tot.p}</b></td><td class="c num"><b>${tot.e}</b></td><td class="c num"><b>${tot.t}</b></td><td></td><td></td><td class="c num"><b>${tot.f}</b></td><td class="c num"><b>${tot.d}</b></td><td class="num"><b>${tot.paid}</b></td><td></td></tr>
       </tbody></table></div><p class="small muted">Fee due = individual entries × Rs. ${fees.individual || 0} + teams × Rs. ${fees.team || 0} + Sakhas × Rs. ${fees.sakha || 0}. Food is the headcount the Centre entered.</p>`;
+    $$("[data-edit]", el).forEach(b => b.onclick = () => { if (!S.loaded.participants) return; editMsg = ""; startEdit(b.dataset.edit, ctx); vCentres(view, ctx); window.scrollTo(0, 0); });
     $$("[data-iss]", el).forEach(b => b.onclick = () => { const r = $(`[data-issrow="${CSS.escape(b.dataset.iss)}"]`, el); r.hidden = !r.hidden; });
     $$("[data-paid]", el).forEach(i => i.onchange = () => D.savePayment(S.ed, i.dataset.paid, { amount: Number(i.value) || 0 }).then(() => toast("Payment saved")).catch(fail));
     $$("[data-rm]", el).forEach(b => b.onclick = async () => {
@@ -90,24 +104,29 @@ export function vCentres(view, ctx) {
   }
   function drawBuild() {
     const el = $("#buildBox"); if (!el) return;
-    const built = S.edition?.listsBuiltAt;
-    el.innerHTML = `<p>${built ? `Last built ${esc(fmtTime(built))}: <b>${S.lists.size}</b> event lists.` : "Not built yet."} Centres saved: <b>${S.centres.size}</b>.</p>
+    const built = S.edition?.listsBuiltAt || [...S.lists.values()].map(L => L.builtAt).filter(Boolean).sort().pop();
+    const changed = built ? [...S.centres.values()].filter(c => ms(c.importedAt) > ms(built) + 1000).map(c => c.name).sort() : [];
+    el.innerHTML = `${changed.length ? `<div class="banner warn"><b>${changed.length} Centre${changed.length === 1 ? " was" : "s were"} changed after the lists were last built</b> (${esc(changed.join(", "))}). Build again so the event lists, chest numbers and admit cards include the changes.</div>` : ""}
+      <p>${built ? `Last built ${esc(fmtTime(built))}: <b>${S.lists.size}</b> event lists.` : "Not built yet."} Centres saved: <b>${S.centres.size}</b>.</p>
       <div><button class="btn primary" id="build" ${setup && S.centres.size && S.loaded.participants ? "" : "disabled"}>${built ? "Rebuild event lists" : "Build event lists and chest numbers"}</button></div><div id="buildOut" class="small">${buildMsg}</div>`;
     $("#build").onclick = async () => {
       if (S.marks.size && !(await confirmBox(el, { title: "Marks already exist", body: `${S.marks.size} entries have marks. Rebuilding keeps chest numbers, but entries removed from Centre forms will drop out of the results.`, confirmLabel: "Rebuild anyway", danger: true }))) return;
       const out = $("#buildOut"); buildMsg = ""; out.textContent = "Building…";
       try {
-        const b = buildLists(cfg(), S.centres, S.participants);
+        const b = buildLists(cfg(), S.centres, S.participants), at = new Date().toISOString();
+        for (const L of b.lists) L.builtAt = at;
         const remove = [...S.lists.keys()].filter(k => !b.lists.some(L => L.key === k));
         await D.writeBuild(S.ed, b.chestUpdates, b.lists, remove);
-        await D.updateEdition(S.ed, { listsBuiltAt: new Date().toISOString() });
+        try { await D.updateEdition(S.ed, { listsBuiltAt: at }); } catch (e) { console.warn("Couldn't record the build time on the year", e); }
         D.logAdmin(S.ed, "build", `${b.lists.length} lists, ${b.chestUpdates.length} new chest numbers`);
         buildMsg = `<div class="banner ok">Built ${b.lists.length} event lists. ${b.chestUpdates.length} new chest numbers given.</div>${b.warnings.length ? `<div class="issues">${b.warnings.map(w => `<div>${esc(w)}</div>`).join("")}</div>` : ""}`;
         const o2 = $("#buildOut"); if (o2) o2.innerHTML = buildMsg;
       } catch (e) { out.textContent = ""; fail(e); }
     };
   }
-  view._refresh = () => { drawTable(); drawBuild(); };
+  // the year can arrive (or change phase) after this screen was drawn: then draw it again, else just refresh the live parts
+  const drawnFor = `${S.ed}|${phase()}|${S.role}`;
+  view._refresh = () => { if (`${S.ed}|${phase()}|${S.role}` !== drawnFor) return vCentres(view, ctx); drawTable(); drawBuild(); };
   drawPending(); drawTable(); drawBuild();
 }
 
@@ -116,15 +135,18 @@ export async function centreDocs(r, existing, thumb) {
   const cid = slug(r.centre.name), pidOf = {}, participants = [];
   for (const p of r.people) {
     const pid = `${cid}~${slug(p.name)}~${p.dob || "nodob"}`; pidOf[p.key] = pid;
-    const old = existing.get(pid);
-    const photo = p.photo && thumb ? await thumb(p.photo.data, p.photo.ext) : (old && old.photo) || "";
-    participants.push({ pid, centreId: cid, centre: r.centre.name, name: p.name, gender: p.gender || (old && old.gender) || "", dob: p.dob, group: p.group, sakha: p.sakha,
-      membership: p.membership, phone: p.phone, photo, ...(old && old.chest ? { chest: old.chest } : {}),
+    // the same person saved before: same id, or (edited on the website) the id they had before their name or date of birth was corrected
+    const old = existing.get(pid) || (p.oldPid && existing.get(p.oldPid)) || null;
+    const photo = p.photo ? (p.photo.url || (thumb ? await thumb(p.photo.data, p.photo.ext) : "")) : (old && old.photo) || "";
+    // a chest number stays with the person while they stay in the same age group (numbers are 1001…, 2001… per group)
+    const keepChest = old && old.chest && (!old.group || old.group === p.group);
+    participants.push({ pid, centreId: cid, centre: r.centre.name, name: p.name, gender: p.keepGender ? (p.gender || "") : p.gender || (old && old.gender) || "", dob: p.dob, group: p.group, sakha: p.sakha,
+      membership: p.membership, phone: p.phone, photo, ...(keepChest ? { chest: old.chest } : {}),
       events: r.entries.filter(e => e.pkey === p.key).map(e => e.event), teams: r.teams.filter(t => t.members.some(m => m.pkey === p.key)).map(t => t.event) });
   }
   const centreDoc = { ...r.centre, entries: r.entries.map(e => ({ event: e.event, group: e.group, pos: e.pos, pid: pidOf[e.pkey] })),
     teams: r.teams.map(t => ({ event: t.event, pos: t.pos, sakha: t.sakha, notes: t.notes, members: t.members.map(m => ({ pid: pidOf[m.pkey], role: m.role })) })),
-    issues: r.issues.slice(0, 300), counts: { people: r.people.length, entries: r.entries.length, teams: r.teams.length, photos: r.people.filter(p => p.photo).length } };
+    issues: r.issues.slice(0, 300), counts: { people: r.people.length, entries: r.entries.length, teams: r.teams.length, photos: participants.filter(p => p.photo).length } };
   return { cid, centreDoc, participants };
 }
 
@@ -172,7 +194,7 @@ export function buildLists(config, centres, participants) {
 let peopleFilter = "", peopleCards = false, onlyNoGender = false;
 export function vPeople(view, ctx) {
   const { S, gl, D } = ctx; ctx.watchPeople();
-  const canSetGender = ctx.can.admin() && ctx.phase() === "setup";
+  const canSetGender = ctx.can.chief() && ctx.phase() === "setup";
   const draw = () => {
     const q = peopleFilter.toLowerCase();
     const needGender = p => !p.gender && (p.events || []).length;   // gender matters for Kalaprathibha / Kalathilakam (individual events)
@@ -181,7 +203,7 @@ export function vPeople(view, ctx) {
     const body = $("#peopleBody"); if (!body) return;
     const missing = [...S.participants.values()].filter(needGender).length;
     $("#peopleCount").textContent = `${list.length} of ${S.participants.size}`;
-    $("#genderBox").innerHTML = missing ? `<div class="banner warn" style="display:block"><b>${missing} participant(s) in individual events have no gender.</b> The Centre registration form has no gender column (only solo songs and Margamkali show it). Kalaprathibha (male) and Kalathilakam (female) need it: set it in the table${canSetGender ? "" : " (admins, while the year is being set up)"}.
+    $("#genderBox").innerHTML = missing ? `<div class="banner warn" style="display:block"><b>${missing} participant(s) in individual events have no gender.</b> The Centre registration form has no gender column (only solo songs and Margamkali show it). Kalaprathibha (male) and Kalathilakam (female) need it: set it in the table${canSetGender ? "" : " (admins and the chief tabulator, while the year is being set up)"}.
         <button class="btn" id="onlyNoGender" style="margin-left:8px">${onlyNoGender ? "Show everyone" : "Show only these"}</button></div>`
       : onlyNoGender ? `<div class="banner ok">Everyone in individual events has a gender. <button class="btn" id="onlyNoGender">Show everyone</button></div>` : "";
     const og = $("#onlyNoGender"); if (og) og.onclick = () => { onlyNoGender = !onlyNoGender; if (onlyNoGender) peopleCards = false; draw(); };

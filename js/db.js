@@ -100,7 +100,8 @@ export async function saveMarks(ed, eid, data, kind = "marks", rev = 1) {
 export const saveIntake = (ed, key, data) => setDoc(doc(db, edPath(ed, "intake"), key), { rec: !!data.rec, time: data.time || "", venue: data.venue || "", op: data.op || "", by: myEmail, name: myName });
 export async function saveDecision(ed, eid, data) {
   const b = writeBatch(db);
-  if (data) b.set(doc(db, edPath(ed, "decisions"), eid), { pos: data.pos, note: data.note || "", by: myEmail, name: myName });
+  const basis = data && Number.isFinite(data.score) && Number.isFinite(data.rank) ? { score: data.score, rank: data.rank } : {};   // the tie this decision settles
+  if (data) b.set(doc(db, edPath(ed, "decisions"), eid), { pos: data.pos, note: data.note || "", ...basis, by: myEmail, name: myName });
   else b.delete(doc(db, edPath(ed, "decisions"), eid));
   b.set(doc(collection(db, edPath(ed, "audit"))), { kind: "decision", eid, pos: data ? data.pos : "cleared", note: data ? data.note || "" : "", by: myEmail, at: serverTimestamp() });
   await b.commit();
