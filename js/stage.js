@@ -275,10 +275,18 @@ export function publicData(S, plan, ctx) {
 
 // ================================================================ STAGE (stage managers)
 let openKey = null;
+/** The stages this person may run: a stage manager limited under Team & roles gets only those; everyone else (and a
+ *  stage manager with none ticked) gets every stage. */
+export function myStageList(S) {
+  const all = (S.plan && S.plan.stages) || [];
+  const mine = S.role === "stage" && Array.isArray(S.myStages) && S.myStages.length ? S.myStages : null;
+  return mine ? all.filter(s => mine.includes(s.id)) : all;
+}
 export function vStage(view, ctx) {
   const { S, gl, D } = ctx;
-  const stages = (S.plan && S.plan.stages) || [];
-  if (!stages.length) { view.innerHTML = `<div class="panel empty"><b>No schedule yet</b><span>The admin sets up stages and the running order under Settings → Schedule.</span></div>`; return; }
+  const stages = myStageList(S);
+  if (!(S.plan && S.plan.stages || []).length) { view.innerHTML = `<div class="panel empty"><b>No schedule yet</b><span>The admin sets up stages and the running order under Settings → Schedule.</span></div>`; return; }
+  if (!stages.length) { view.innerHTML = `<div class="panel empty"><b>No stage given to you yet</b><span>The admin chooses which stages you manage under Settings → Team &amp; roles. Ask them to tick your stage, then this page updates by itself.</span></div>`; return; }
   let sid = store.get("stage"); if (!stages.some(s => s.id === sid)) sid = stages[0].id;
   const queue = stageQueue(S, sid), items = S.plan.items;
   const st = L => stageStatusOf(S, L.key);
@@ -310,7 +318,7 @@ export function vStage(view, ctx) {
   };
   view.innerHTML = `<div class="view">
     <div class="vhead"><div><h2>Stage</h2><p>Your stage's running order. Press <b>Start</b> when an event begins and <b>Mark completed</b> when it ends; participants see this live on their phones. Mark each entry Present or Absent as they're called.</p></div></div>
-    <div class="picker"><label class="field" style="flex:1 1 240px;max-width:360px"><span>Stage or room</span><select class="txt" id="stagePick">${stages.map(s => `<option value="${esc(s.id)}" ${s.id === sid ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
+    <div class="picker"><label class="field" style="flex:1 1 240px;max-width:360px"><span>Stage or room${stages.length < ((S.plan && S.plan.stages) || []).length ? " (the ones given to you)" : ""}</span><select class="txt" id="stagePick" ${stages.length === 1 ? "disabled" : ""}>${stages.map(s => `<option value="${esc(s.id)}" ${s.id === sid ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
       <span class="muted">${done} of ${queue.length} completed</span></div>
     ${active ? `<section class="stage-focus"><div><div class="small" style="font-weight:700;text-transform:uppercase;letter-spacing:.06em">Live now · ${esc(stages.find(s=>s.id===sid)?.name || 'Stage')}</div><h3>${esc(active.ev)} · ${esc(gl(active.grp))}</h3><div class="focus-meta">${(active.entries||[]).length} entries · ${active.entries.filter(e=>attOf(e.eid)==="Present").length} present · ${active.entries.filter(e=>attOf(e.eid)==="Absent").length} absent</div>${next?`<div class="focus-meta">Up next: <b>${esc(next.ev)} · ${esc(gl(next.grp))}</b></div>`:''}</div><span class="pill s-ready">In progress</span></section>`
       : next ? `<section class="stage-focus" style="border-color:var(--info);background:var(--info-bg)"><div><div class="small" style="font-weight:700;text-transform:uppercase;letter-spacing:.06em">Coming up next</div><h3>${esc(next.ev)} · ${esc(gl(next.grp))}</h3><div class="focus-meta">${next.entries.length} entries · Planned ${esc(items[next.key].start || 'time not set')}</div></div><span class="pill s-verify">Ready to start</span></section>` : queue.length ? '<div class="banner ok">Everything on this stage is completed.</div>' : ""}

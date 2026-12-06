@@ -64,7 +64,8 @@ export function watchCol(ed, name, cb, err) {
 /** Live role of the signed-in person, so a role change or removal applies at once. */
 export function watchMyRole(cb) {
   if (!myEmail || myEmail === ownerEmail()) return () => {};
-  return onSnapshot(doc(db, "users", myEmail), d => cb(d.exists() ? d.data().role || "" : ""), () => cb(""));
+  // also the stages a stage manager may run (none = every stage)
+  return onSnapshot(doc(db, "users", myEmail), d => cb(d.exists() ? d.data().role || "" : "", d.exists() && Array.isArray(d.data().stages) ? d.data().stages : []), () => cb("", []));
 }
 export function watchUsers(cb, err) {
   return onSnapshot(collection(db, "users"), s => cb(s.docs.map(d => ({ email: d.id, ...d.data() }))), err);

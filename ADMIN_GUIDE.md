@@ -73,7 +73,7 @@ The menu has four areas, with the screens of the current area underneath:
 - **Results**: Result slip, All results, Scoreboard, Prathibha & Thilakam, Certificates, Kendra list
 - **Settings**: Rules, Schedule, Years, Team & roles, Backup & audit
 
-Each person sees only the areas their role allows. Admins start in Entries while the year is being set up; on the day, tabulators start in Tabulation. Stage managers see only their Stage screen. Viewers see Results only.
+Each person sees only the areas their role allows. Admins start in Entries while the year is being set up; on the day, tabulators start in Tabulation. Stage managers see only their Stage screen, and only the stages ticked for them under Team & roles. Viewers see Results only.
 
 ### Roles
 | Role | Can do |
@@ -82,7 +82,7 @@ Each person sees only the areas their role allows. Admins start in Entries while
 | **Chief tabulator** | Tabulation, committee tie decisions, correcting Centres' entries and building the event lists (while setting up), participant list and admit cards, backups |
 | | *Only admins and the chief tabulator can see personal details (dates of birth, phone numbers, photos).* |
 | **Tabulator** | Intake ticks, marks entry, verification |
-| **Stage manager** | Their stage's running order (Start / Mark completed) and Present / Absent for each entry. Cannot see marks or personal details |
+| **Stage manager** | Their stage's running order (Start / Mark completed) and Present / Absent for each entry. Cannot see marks or personal details. Under **Team & roles → Stages**, tick the stages each stage manager runs: they see and change only those (start / completed, Present / Absent); none ticked = every stage. Set up the stages under **Schedule** first. |
 | **Viewer** | Results and scoreboard only |
 
 People sign in with their own Google (Gmail) account. Add the exact Gmail address under **Team & roles**. Remove people after the Kalamela.
@@ -118,10 +118,18 @@ People sign in with their own Google (Gmail) account. Add the exact Gmail addres
 
   The screen checks everything with the same rules as an upload as you type. Problems in red must be fixed before saving (an entry with nobody chosen, the same person twice); the others are warnings that are kept in the Centre's issues list. **Save changes** works like uploading that Centre's form again: **chest numbers and photos stay**, also when a name or date of birth is corrected. A person whose corrected date of birth moves them to the other age group gets a new chest number in that group's range at the next build. Unsaved changes stay if you open another screen and come back.
   - **Edit by event** (button on **Centres received**) does the same one event at a time, like the event-wise registration list: pick an event and group (or use ‹ ›), and you see every Centre's entries with chest numbers. Change a place, a name or a gender, remove an entry, or **Add an entry** (choose the Centre, then the person, or **+ New person…** with name, date of birth, gender and Sakha). For team events, change members and roles, add or remove a team. Changes across several events and Centres are kept until you press **Save changes**, which saves each changed Centre. If someone else changed one of those Centres in the meantime, that save is refused rather than overwriting their work: close the screen and open it again.
+  - **Upload keeps names and Sakhas exactly as the Centre wrote them.** One exception: the same name written with other capitals or dots and the same date of birth ("RYAN C REJI" / "Ryan C. Reji") is always one person, because the website gives them the same record.
+  - **Tidy names & duplicates** (button on **Centres received**) suggests, and you decide, across all Centres, and nothing changes until you press **Save changes**:
+    1. **Possible duplicate people** – the same person written two ways (same photo; same name with another date of birth; or a similar name such as "Allen Thomas" / "Allen Mathew Thomas" with the same, or day-and-month-swapped, date of birth). Choose the record to keep (usually the one with the chest number), tick the ones that are the same person and press **Merge**: their individual events and team places move to the kept record (if both were in the same event, the kept record's entry stays and the other is dropped), and details it lacks are copied over. Twins can look alike here, so compare the photos and press **Not the same person** when they differ.
+    2. **Sakha spellings** – spellings that may be the same Sakha ("IMMANUEL MTC,BORIVALI", "Immanuel Marthoma Church, Borivali") are shown together, like duplicate people. Choose the spelling to keep (the Centre's own Sakha list is suggested), tick the spellings that are the same Sakha (ones only a letter or two apart are not ticked for you), check the **Final spelling** and press **Merge**: participants, teams and the Centre's Sakha list all change. **Not the same Sakha** leaves them apart. A Sakha written one way but in capitals gets **Use this spelling** / **Keep as written**.
+    3. **Capitals and spacing** – "ANNA MATHEW" or "anna mathew" become "Anna Mathew". Untick any to keep as written.
+
+    After saving, build the event lists again. Uploading a Centre's form again brings back its old spellings and duplicates, so tidy after the last upload.
   - After saving, the Centre shows **edited** and the build box says which Centres changed since the last build. **Build the event lists again** so the lists, chest numbers and admit cards include the changes, and reprint any admit card that changed.
   - A Centre corrected here and then **uploaded again** from Excel is replaced by the upload, so make later corrections in one place.
   - Uploading forms, removing a whole Centre and recording fees stay with admins.
-- Record fees received in the **Paid** column.
+- **Fees**: the **Due** column is registration fees + food, worked out from what is saved: individual entries × Rs. 100, teams × Rs. 200, Shakhas × Rs. 750 (Shakha Vihitham) and food headcount × Rs. 260 (rates from **Rules**). Dinner is charged as intimated and is not included. Click an amount to see the working. **≠ form** means the Centre's own form shows a different total: usually because the Centre was edited on the website (entries removed or duplicates merged) or an entry couldn't be read (see Issues). If the Declaration has no number of Shakhas, the Sakha names used in the form are counted instead.
+- Record fees received in the **Paid** column; **Balance** shows what is still due.
 
 **3. After the entry deadline**
 - **Centre forms → Build event lists and chest numbers** (admins or the chief tabulator). Chest numbers start at 1001 (Group I) and 2001 (Group II). Building again later keeps the numbers already given.

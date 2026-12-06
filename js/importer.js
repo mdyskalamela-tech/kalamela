@@ -453,6 +453,14 @@ async function readSimpleForm(wb, buf, fileName, config, { XLSX, JSZip }) {
   // ---- food
   const num = v => (typeof v === "number" ? v : Number(v) || 0);
   centre.food = { total: num(cell(D, "C39")) + num(cell(D, "C40")), participants: num(cell(D, "C39")), guests: num(cell(D, "C40")), dinner: num(cell(D, "C41")) };
+  // ---- the totals the form itself shows (Declaration, column E), to compare with the website's own count
+  const formFees = {};
+  for (let r = 25; r <= 60; r++) {
+    const label = s(cell(D, "B" + r)), amt = cell(D, "E" + r);
+    if (/^total registration/i.test(label) && amt !== "" && amt != null) formFees.reg = num(amt);
+    if (/^total food/i.test(label) && amt !== "" && amt != null) formFees.food = num(amt);
+  }
+  if (Object.keys(formFees).length) centre.formFees = formFees;
 
   return { centre, people: [...people.values()], entries, teams, issues };
 }

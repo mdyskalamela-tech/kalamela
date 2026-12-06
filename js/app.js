@@ -17,6 +17,7 @@ export const S = {
   user: null, role: "", editions: [], ed: null, edition: null,
   lists: new Map(), marks: new Map(), intake: new Map(), decisions: new Map(), locks: new Map(),
   plan: null, status: new Map(), att: new Map(),   // schedule, live stage progress, stage attendance
+  myStages: [],   // the stages a stage manager may run (set under Team & roles; none = every stage)
   certSetup: null,   // certificate designs (null = the built-in Diocese design)
   centres: new Map(), participants: new Map(), payments: new Map(),
   loaded: {}, R: null, edUnsubs: [], peopleWatched: false,
@@ -104,8 +105,11 @@ if (!D.configured) {
     S.role = await D.myRole();
     if (!S.role) return showNoAccess();
     startEditions();
-    if (D.watchMyRole) D.watchMyRole(role => {
-      if (role === S.role || !S.user) return;
+    if (D.watchMyRole) D.watchMyRole((role, stages = []) => {
+      if (!S.user) return;
+      const st = JSON.stringify(stages || []);
+      if (role === S.role) { if (st !== JSON.stringify(S.myStages || [])) { S.myStages = stages; renderAll(); } return; }
+      S.myStages = stages;
       const was = S.role; S.role = role;
       if (!role) { stopEdition(); return showNoAccess(); }
       if (was !== role) { if (S.ed) selectEdition(S.ed); else renderAll(); toast("Your role was changed by an admin."); }

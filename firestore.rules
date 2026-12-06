@@ -41,6 +41,17 @@ service cloud.firestore {
     function isStageCrew() { return isTabulator() || myRole() == 'stage'; }
     function isMember()    { return isStageCrew() || myRole() == 'viewer'; }
     function seesMarks()   { return isTabulator() || myRole() == 'viewer'; }
+    // Stage managers can be limited to some stages (Team & roles); none listed = every stage
+    function myStages() {
+      return exists(userDoc()) && ('stages' in get(userDoc()).data) ? get(userDoc()).data.stages : [];
+    }
+    function stageOfEvent(ed, key) {
+      let plan = /databases/$(database)/documents/editions/$(ed)/plan/main;
+      return exists(plan) && (key in get(plan).data.items) ? get(plan).data.items[key].stage : '';
+    }
+    function mayRunEvent(ed, key) {
+      return isTabulator() || (myRole() == 'stage' && (myStages().size() == 0 || stageOfEvent(ed, key) in myStages()));
+    }
 
     function phase(ed) {
       return get(/databases/$(database)/documents/editions/$(ed)).data.phase;
@@ -57,6 +68,7 @@ service cloud.firestore {
       allow read: if isAdmin() || (signedIn() && myEmail() == email);
       allow create, update: if isAdmin()
         && request.resource.data.role in ['admin', 'chief', 'tabulator', 'stage', 'viewer']
+        && (!('stages' in request.resource.data) || (request.resource.data.stages is list && request.resource.data.stages.size() <= 40))
         && email == email.lower();
       allow delete: if isAdmin();
     }
@@ -201,12 +213,12 @@ service cloud.firestore {
       // Stage attendance, marked by stage managers: Present or Absent (no record = pending)
       match /att/{eid} {
         allow read: if isStageCrew();
-        allow create, update: if isStageCrew() && notArchived(ed)
+        allow create, update: if mayRunEvent(ed, eid.split('__')[0]) && notArchived(ed)
           && request.resource.data.keys().hasOnly(['att', 'by', 'name', 'at'])
           && request.resource.data.att in ['Present', 'Absent']
           && request.resource.data.by == myEmail() && request.resource.data.at == request.time
           && request.resource.data.name is string && request.resource.data.name.size() <= 80;
-        allow delete: if isStageCrew() && notArchived(ed);
+        allow delete: if mayRunEvent(ed, eid.split('__')[0]) && notArchived(ed);
       }
 
       // Audit trail: every save is recorded; nobody (not even the owner) can change or delete it
@@ -235,7 +247,7 @@ service cloud.firestore {
       // live stage progress per event: pending, active (on stage now) or done
       match /status/{key} {
         allow read: if true;
-        allow create, update: if isStageCrew() && notArchived(ed)
+        allow create, update: if mayRunEvent(ed, key) && notArchived(ed)
           && request.resource.data.keys().hasOnly(['status', 'at'])
           && request.resource.data.status in ['pending', 'active', 'done']
           && request.resource.data.at == request.time;

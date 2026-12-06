@@ -5,7 +5,7 @@ import { LOGO_JPEG } from "./logo.js";
 import { $, $$, esc, toast, fmtDate, fmtTime, downloadXlsx, downloadText, makeThumb, confirmBox } from "./util.js";
 import { slug, listKey, eventIndex, eventDef, LETTERS } from "./compute.js";
 import { readCentreForm } from "./importer.js";
-import { startEdit, vEditCentre, startEventEdit, vEditEvent, editingCentre, stopEdit } from "./entries.js";
+import { startEdit, vEditCentre, startEventEdit, vEditEvent, startTidy, vTidy, editingCentre, stopEdit } from "./entries.js";
 import { DEFAULT_CONFIG } from "./defaults.js";
 import { SITE_NAME, ORG_NAME } from "./config.js";
 
@@ -27,7 +27,8 @@ export function vCentres(view, ctx) {
   else if (ed) {
     view.dataset.keep = "1"; view._refresh = () => {};   // never redraw over unsaved edits
     const back = msg => { editMsg = msg; window.scrollTo(0, 0); vCentres(view, ctx); };
-    return ed.mode === "event" ? vEditEvent(view, { ...ctx, centreDocs }, back) : vEditCentre(view, { ...ctx, centreDocs }, back);
+    const x = { ...ctx, centreDocs };
+    return ed.mode === "event" ? vEditEvent(view, x, back) : ed.mode === "tidy" ? vTidy(view, x, back) : vEditCentre(view, x, back);
   }
   view.dataset.keep = "1";
   view.innerHTML = `<div class="view">
@@ -38,7 +39,7 @@ export function vCentres(view, ctx) {
       <p>Choose one or several .xlsx files. Nothing is saved until you press Save for each Centre.</p>
       <input type="file" id="cf" accept=".xlsx" multiple aria-label="Centre forms (.xlsx)" ${setup ? "" : "disabled"}>
       <div id="pending" style="display:grid;gap:10px"></div></section>` : `<div id="pending" hidden></div>`}
-    <section class="card"><div class="ce-h"><h3>${isAdmin ? "2. " : ""}Centres received</h3><button class="btn" id="byEvent" disabled>${setup ? "Edit by event" : "View by event"}</button></div><div id="centresTable"></div></section>
+    <section class="card"><div class="ce-h"><h3>${isAdmin ? "2. " : ""}Centres received</h3><span class="actions"><button class="btn" id="tidy" disabled>Tidy names &amp; duplicates</button><button class="btn" id="byEvent" disabled>${setup ? "Edit by event" : "View by event"}</button></span></div><div id="centresTable"></div></section>
     <section class="card"><h3>${isAdmin ? "3. " : ""}Build event lists and chest numbers</h3>
       <p>Run this after all Centre forms are in. Group chest numbers start at 1001, 2001… in Centre, Sakha and name order. Numbers already given are kept if you build again, so printed admit cards stay valid.</p>
       <div id="buildBox"></div></section></div>`;
@@ -76,24 +77,51 @@ export function vCentres(view, ctx) {
   function drawTable() {
     const cs = [...S.centres.entries()].map(([id, c]) => [id, { ...c, __id: id }]).sort((a, b) => a[1].name.localeCompare(b[1].name)), fees = cfg().fees || {};
     const sakhasOf = c => (c.sakhaCount != null && c.sakhaCount > 0 ? c.sakhaCount : (c.sakhas?.length || 0));   // registration form: "Total number of Shakhas" on its Declaration
-    const due = c => (c.entries?.length || 0) * (fees.individual || 0) + (c.teams?.length || 0) * (fees.team || 0) + sakhasOf(c) * (fees.sakha || 0);
-    const tot = cs.reduce((a, [, c]) => ({ p: a.p + (c.counts?.people || 0), e: a.e + (c.entries?.length || 0), t: a.t + (c.teams?.length || 0), f: a.f + (c.food?.total || 0), d: a.d + due(c), paid: a.paid + Number(S.payments.get(c.__id)?.amount || 0) }), { p: 0, e: 0, t: 0, f: 0, d: 0, paid: 0 });
+    const reg = c => (c.entries?.length || 0) * (fees.individual || 0) + (c.teams?.length || 0) * (fees.team || 0) + sakhasOf(c) * (fees.sakha || 0);
+    const foodAmt = c => (c.food?.total || 0) * (fees.food || 0);
+    const due = c => reg(c) + foodAmt(c);
+    const paidOf = c => Number(S.payments.get(c.__id)?.amount || 0);
+    const tot = cs.reduce((a, [, c]) => ({ p: a.p + (c.counts?.people || 0), e: a.e + (c.entries?.length || 0), t: a.t + (c.teams?.length || 0), f: a.f + (c.food?.total || 0), r: a.r + reg(c), fa: a.fa + foodAmt(c), d: a.d + due(c), paid: a.paid + paidOf(c) }), { p: 0, e: 0, t: 0, f: 0, r: 0, fa: 0, d: 0, paid: 0 });
+    // the website's count against the totals printed on the Centre's own form
+    const formDiff = c => { const f = c.formFees; if (!f) return ""; const out = [];
+      if (f.reg != null && f.reg !== reg(c)) out.push(`registration Rs. ${reg(c)} here, Rs. ${f.reg} on the form`);
+      if (f.food != null && f.food !== foodAmt(c)) out.push(`food Rs. ${foodAmt(c)} here, Rs. ${f.food} on the form`);
+      return out.join("; "); };
+    const feeBreakdown = c => {
+      const ne = c.entries?.length || 0, nt = c.teams?.length || 0, ns = sakhasOf(c), nf = c.food?.total || 0, f = c.formFees || {};
+      const fromDecl = c.sakhaCount != null && c.sakhaCount > 0;
+      const line = (what, n, rate, note = "") => `<tr><td>${what}${note ? `<div class="small muted">${note}</div>` : ""}</td><td class="c num">${n}</td><td class="c num">× ${rate}</td><td class="c num"><b>${n * rate}</b></td></tr>`;
+      return `<div class="fee-box"><table class="fee-tbl"><thead><tr><th>Item</th><th class="c">Count</th><th class="c">Rate (Rs.)</th><th class="c">Amount (Rs.)</th></tr></thead><tbody>
+        ${line("Individual events (per participant, per event)", ne, fees.individual || 0, "Every 1st and 2nd place entry in the Individuals sheets")}
+        ${line("Team events (per team)", nt, fees.team || 0)}
+        ${line("Shakha Vihitham (per Shakha)", ns, fees.sakha || 0, fromDecl ? "“Total number of Shakhas” on the form's Declaration" : `The Declaration has no number of Shakhas, so the ${ns} Sakha name${ns === 1 ? "" : "s"} used in the form are counted – check spellings under Tidy names &amp; duplicates`)}
+        <tr class="fee-sub"><td colspan="3">Registration fees${f.reg != null ? ` <span class="small muted">(form shows Rs. ${f.reg})</span>` : ""}</td><td class="c num"><b>${reg(c)}</b></td></tr>
+        ${line("Food: participants + guests", nf, fees.food || 0, c.food?.dinner ? `Dinner for ${c.food.dinner} is charged separately, as intimated` : "")}
+        <tr class="fee-sub"><td colspan="3">Total due${f.food != null ? ` <span class="small muted">(form food Rs. ${f.food})</span>` : ""}</td><td class="c num"><b>${due(c)}</b></td></tr>
+        </tbody></table>
+        ${formDiff(c) ? `<p class="small warn-text">Different from the Centre's form: ${esc(formDiff(c))}.${c.editedOnSite ? " This Centre was edited on the website (entries added, removed or merged), so the counts may have changed since the form." : " Check the counts above against the form; an entry the website could not read is listed under Issues."}</p>` : ""}</div>`;
+    };
     const el = $("#centresTable"); if (!el) return;
     const be = $("#byEvent");
     if (be) { be.disabled = !(cs.length && S.loaded.participants); be.onclick = () => { if (!S.loaded.participants) return; editMsg = ""; startEventEdit(ctx); vCentres(view, ctx); window.scrollTo(0, 0); }; }
+    const td = $("#tidy");
+    if (td) { td.disabled = !(cs.length && S.loaded.participants); td.onclick = () => { if (!S.loaded.participants) return; editMsg = ""; startTidy(ctx); vCentres(view, ctx); window.scrollTo(0, 0); }; }
     if (!cs.length) { el.innerHTML = `<p>No Centre forms saved yet.</p>`; return; }
-    el.innerHTML = `<div class="scroll"><table><thead><tr><th>Centre</th><th>Saved</th><th class="c">People</th><th class="c">Entries</th><th class="c">Teams</th><th class="c">Photos</th><th class="c">Issues</th><th class="c">Food</th><th class="c">Fee due (Rs.)</th><th>Paid (Rs.)</th><th></th></tr></thead><tbody>
+    el.innerHTML = `<div class="scroll"><table><thead><tr><th>Centre</th><th>Saved</th><th class="c">People</th><th class="c">Entries</th><th class="c">Teams</th><th class="c">Photos</th><th class="c">Issues</th><th class="c">Food</th><th class="c">Due (Rs.)</th><th>Paid (Rs.)</th><th class="c">Balance</th><th></th></tr></thead><tbody>
       ${cs.map(([id, c]) => `<tr data-id="${esc(id)}"><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.file || "")}</div></td><td class="small">${esc(fmtTime(c.importedAt))}</td>
         <td class="c num">${c.counts?.people ?? ""}</td><td class="c num">${c.entries?.length ?? ""}</td><td class="c num">${c.teams?.length ?? ""}</td><td class="c num">${c.counts?.photos ?? ""}</td>
         <td class="c">${c.issues?.length ? `<button class="btn" data-iss="${esc(id)}" style="padding:2px 8px">${c.issues.length}</button>` : '<span class="chip ok">0</span>'}</td>
-        <td class="c num">${c.food?.total || 0}</td><td class="c num">${due(c)}</td>
+        <td class="c num">${c.food?.total || 0}</td><td class="c num"><button class="linkbtn" data-fee="${esc(id)}" aria-expanded="false" title="Show how this is worked out">${due(c)}</button>${formDiff(c) ? ` <span class="chip warn" title="${esc(formDiff(c))}">≠ form</span>` : ""}</td>
         <td><input class="in" data-paid="${esc(id)}" size="7" inputmode="numeric" value="${esc(S.payments.get(id)?.amount ?? "")}" aria-label="Paid by ${esc(c.name)}" ${phase() === "archived" || !isAdmin ? "disabled" : ""}></td>
+        <td class="c num ${due(c) - paidOf(c) > 0 ? "bad-text" : ""}">${S.payments.has(id) ? due(c) - paidOf(c) : ""}</td>
         <td class="nowrap">${c.editedOnSite ? '<span class="chip small" title="Last saved from the website editor">edited</span> ' : ""}<button class="btn" data-edit="${esc(id)}" style="padding:2px 8px" ${S.loaded.participants ? "" : "disabled"}>${setup ? "Edit entries" : "View entries"}</button>${setup && isAdmin ? ` <button class="btn danger" data-rm="${esc(id)}" style="padding:2px 8px">Remove</button>` : ""}</td></tr>
-        <tr data-issrow="${esc(id)}" hidden><td colspan="11"><div class="issues">${(c.issues || []).map(x => `<div class="${x.sheet === "Photos" ? "photo" : ""}">${esc(x.sheet)}${x.row ? " row " + esc(x.row) : ""}: ${esc(x.msg)}</div>`).join("")}</div></td></tr>`).join("")}
-      <tr><td><b>Total</b></td><td></td><td class="c num"><b>${tot.p}</b></td><td class="c num"><b>${tot.e}</b></td><td class="c num"><b>${tot.t}</b></td><td></td><td></td><td class="c num"><b>${tot.f}</b></td><td class="c num"><b>${tot.d}</b></td><td class="num"><b>${tot.paid}</b></td><td></td></tr>
-      </tbody></table></div><p class="small muted">Fee due = individual entries × Rs. ${fees.individual || 0} + teams × Rs. ${fees.team || 0} + Sakhas × Rs. ${fees.sakha || 0}. Food is the headcount the Centre entered.</p>`;
+        <tr data-feerow="${esc(id)}" hidden><td colspan="12">${feeBreakdown(c)}</td></tr>
+        <tr data-issrow="${esc(id)}" hidden><td colspan="12"><div class="issues">${(c.issues || []).map(x => `<div class="${x.sheet === "Photos" ? "photo" : ""}">${esc(x.sheet)}${x.row ? " row " + esc(x.row) : ""}: ${esc(x.msg)}</div>`).join("")}</div></td></tr>`).join("")}
+      <tr><td><b>Total</b></td><td></td><td class="c num"><b>${tot.p}</b></td><td class="c num"><b>${tot.e}</b></td><td class="c num"><b>${tot.t}</b></td><td></td><td></td><td class="c num"><b>${tot.f}</b></td><td class="c num"><b>${tot.d}</b><div class="small muted">fees ${tot.r} + food ${tot.fa}</div></td><td class="num"><b>${tot.paid}</b></td><td class="c num"><b>${tot.d - tot.paid}</b></td><td></td></tr>
+      </tbody></table></div><p class="small muted">Due = individual entries × Rs. ${fees.individual || 0} + teams × Rs. ${fees.team || 0} + Shakhas × Rs. ${fees.sakha || 0} (Shakha Vihitham) + food headcount × Rs. ${fees.food || 0}. Dinner (Pune, Gujarat, Goa) is charged as intimated and is not included. The rates come from Settings → Rules. Click an amount to see how it is worked out; <span class="chip warn">≠ form</span> means the Centre's own form shows a different total.</p>`;
     $$("[data-edit]", el).forEach(b => b.onclick = () => { if (!S.loaded.participants) return; editMsg = ""; startEdit(b.dataset.edit, ctx); vCentres(view, ctx); window.scrollTo(0, 0); });
     $$("[data-iss]", el).forEach(b => b.onclick = () => { const r = $(`[data-issrow="${CSS.escape(b.dataset.iss)}"]`, el); r.hidden = !r.hidden; });
+    $$("[data-fee]", el).forEach(b => b.onclick = () => { const r = $(`[data-feerow="${CSS.escape(b.dataset.fee)}"]`, el); r.hidden = !r.hidden; b.setAttribute("aria-expanded", String(!r.hidden)); });
     $$("[data-paid]", el).forEach(i => i.onchange = () => D.savePayment(S.ed, i.dataset.paid, { amount: Number(i.value) || 0 }).then(() => toast("Payment saved")).catch(fail));
     $$("[data-rm]", el).forEach(b => b.onclick = async () => {
       const c = S.centres.get(b.dataset.rm);
@@ -469,12 +497,26 @@ export function vTeam(view, ctx) {
   const draw = () => {
     const el = $("#teamBody"); if (!el) return;
     const owner = D.ownerEmail();
-    el.innerHTML = `<div class="panel scroll"><table><thead><tr><th>Email</th><th>Name / note</th><th>Role</th><th></th></tr></thead><tbody>
-      <tr><td><b>${esc(owner)}</b></td><td class="muted">Diocese account (always admin)</td><td>Admin</td><td></td></tr>
+    const stages = (S.plan && S.plan.stages) || [];
+    // a stage manager can be limited to some stages; none ticked = every stage
+    const stageCell = u => u.role !== "stage" ? '<span class="muted small">—</span>'
+      : !stages.length ? '<span class="muted small">Set up stages under Schedule first</span>'
+      : `<div class="tm-stages" role="group" aria-label="Stages ${esc(u.email)} manages">${stages.map(st => `<label class="tm-st"><input type="checkbox" data-ust="${esc(u.email)}" value="${esc(st.id)}" ${(u.stages || []).includes(st.id) ? "checked" : ""}> ${esc(st.name)}</label>`).join("")}</div>
+         <div class="small ${(u.stages || []).filter(id => stages.some(st => st.id === id)).length ? "muted" : "warn-text"}">${(u.stages || []).filter(id => stages.some(st => st.id === id)).length ? `Sees and runs only the ticked stage${(u.stages || []).length === 1 ? "" : "s"}` : "None ticked: sees and runs every stage"}</div>`;
+    el.innerHTML = `<div class="panel scroll"><table><thead><tr><th>Email</th><th>Name / note</th><th>Role</th><th>Stages</th><th></th></tr></thead><tbody>
+      <tr><td><b>${esc(owner)}</b></td><td class="muted">Diocese account (always admin)</td><td>Admin</td><td><span class="muted small">All</span></td><td></td></tr>
       ${usersCache.filter(u => u.email !== owner).sort((a, b) => a.email.localeCompare(b.email)).map(u => `<tr><td>${esc(u.email)}</td><td>${esc(u.name || "")}</td>
         <td><select class="in" data-role="${esc(u.email)}" aria-label="Role for ${esc(u.email)}">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${u.role === k ? "selected" : ""}>${v}</option>`).join("")}</select></td>
+        <td>${stageCell(u)}</td>
         <td><button class="btn danger" data-rmu="${esc(u.email)}" style="padding:2px 8px" ${u.email === S.user.email ? "disabled title='You cannot remove yourself'" : ""}>Remove</button></td></tr>`).join("")}</tbody></table></div>`;
-    $$("[data-role]", el).forEach(s => s.onchange = () => { const u = usersCache.find(x => x.email === s.dataset.role); D.setUser(u.email, { role: s.value, name: u.name || "" }).then(() => toast("Role updated")).catch(fail); });
+    $$("[data-role]", el).forEach(s => s.onchange = () => { const u = usersCache.find(x => x.email === s.dataset.role); D.setUser(u.email, { role: s.value, name: u.name || "", stages: u.stages || [] }).then(() => toast("Role updated")).catch(fail); });
+    $$("[data-ust]", el).forEach(c => c.onchange = () => {
+      const u = usersCache.find(x => x.email === c.dataset.ust); if (!u) return;
+      const ids = $$(`[data-ust="${CSS.escape(u.email)}"]:checked`, el).map(x => x.value);
+      u.stages = ids; draw();
+      D.setUser(u.email, { role: u.role, name: u.name || "", stages: ids })
+        .then(() => toast(ids.length ? `${u.email}: ${ids.map(id => stages.find(st => st.id === id)?.name || id).join(", ")}` : `${u.email}: every stage`)).catch(fail);
+    });
     $$("[data-rmu]", el).forEach(b => b.onclick = async () => { if (await confirmBox($("#teamBody"), { title: `Remove ${b.dataset.rmu}?`, body: "They lose access immediately.", confirmLabel: "Remove", danger: true })) D.removeUser(b.dataset.rmu).then(() => toast("Removed")).catch(fail); });
   };
   view.innerHTML = `<div class="view">
@@ -485,7 +527,7 @@ export function vTeam(view, ctx) {
       <label class="field"><span>Role</span><select class="txt" id="nuRole">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === "tabulator" ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>
       <div><button class="btn primary" id="nuAdd">Add</button></div></section>
     <div id="teamBody"></div>
-    <section class="card"><h3>Roles</h3><p><b>Admin</b>: everything, including Centre forms, rules, years and this list. <b>Chief tabulator</b>: tabulation plus committee tie decisions, participants and backups. <b>Tabulator</b>: intake ticks, marks entry and verification. <b>Stage manager</b>: their stage's running order (start / completed) and Present / Absent for each entry; no marks. <b>Viewer</b>: results and scoreboard only.</p></section></div>`;
+    <section class="card"><h3>Roles</h3><p><b>Admin</b>: everything, including Centre forms, rules, years and this list. <b>Chief tabulator</b>: tabulation plus committee tie decisions, participants and backups. <b>Tabulator</b>: intake ticks, marks entry and verification. <b>Stage manager</b>: their stage's running order (start / completed) and Present / Absent for each entry; no marks. Tick the stages each stage manager runs in the <b>Stages</b> column: they see and change only those (none ticked = every stage). <b>Viewer</b>: results and scoreboard only.</p></section></div>`;
   $("#nuAdd").onclick = async () => {
     const email = $("#nuEmail").value.trim().toLowerCase(), name = $("#nuName").value.trim(), role = $("#nuRole").value;
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("Enter a valid email address.", "bad");

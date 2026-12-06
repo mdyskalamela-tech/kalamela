@@ -8,8 +8,8 @@ const OWNER = "mdys.kalamela@gmail.com", ED = "2026-27", LIVE = "live-yr", ARCH 
 const env = await initializeTestEnvironment({ projectId: "kalamela-rules-test",
   firestore: { rules: readFileSync(new URL("../firestore.rules", import.meta.url), "utf8"), host: "127.0.0.1", port: 8085 } });
 
-const people = { admin: "admin@x.in", chief: "chief@x.in", tab: "tab@x.in", tab2: "tab2@x.in", stage: "stage@x.in", viewer: "viewer@x.in", norole: "nobody@x.in" };
-const role = { admin: "admin", chief: "chief", tab: "tabulator", tab2: "tabulator", stage: "stage", viewer: "viewer" };
+const people = { admin: "admin@x.in", chief: "chief@x.in", tab: "tab@x.in", tab2: "tab2@x.in", stage: "stage@x.in", stage2: "stage2@x.in", viewer: "viewer@x.in", norole: "nobody@x.in" };
+const role = { admin: "admin", chief: "chief", tab: "tabulator", tab2: "tabulator", stage: "stage", stage2: "stage", viewer: "viewer" };
 const as = who => who === "anon" ? env.unauthenticatedContext().firestore()
   : who === "unverified" ? env.authenticatedContext("u-unv", { email: people.admin, email_verified: false }).firestore()
   : who === "owner" ? env.authenticatedContext("u-owner", { email: OWNER, email_verified: true }).firestore()
@@ -19,7 +19,7 @@ async function seed() {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async c => {
     const db = c.firestore();
-    for (const [k, r] of Object.entries(role)) await setDoc(doc(db, "users", people[k]), { role: r });
+    for (const [k, r] of Object.entries(role)) await setDoc(doc(db, "users", people[k]), { role: r, ...(k === "stage2" ? { stages: ["s1"] } : {}) });
     await setDoc(doc(db, "editions", ED), { name: "2026-27", phase: "setup", config: { a: 1 } });
     await setDoc(doc(db, "editions", LIVE), { name: "live", phase: "live", config: { a: 1 } });
     await setDoc(doc(db, "editions", ARCH), { name: "old", phase: "archived", config: { a: 1 } });
@@ -170,6 +170,19 @@ await t("stage status with bad value", false, () => setDoc(doc(as("stage"), "pub
 await t("stage manager marks attendance", true, () => setDoc(doc(as("stage"), "editions", ED, "att", "ev01-g1__1001"), { att: "Present", by: people.stage, name: "S", at: serverTimestamp() }));
 await t("attendance as someone else", false, () => setDoc(doc(as("stage"), "editions", ED, "att", "ev01-g1__1001"), { att: "Present", by: people.tab, name: "S", at: serverTimestamp() }));
 await t("viewer marks attendance", false, () => setDoc(doc(as("viewer"), "editions", ED, "att", "ev01-g1__1001"), { att: "Absent", by: people.viewer, name: "V", at: serverTimestamp() }));
+// stage managers limited to some stages (Team & roles): stage2 runs only Stage 1 (s1)
+await t("admin saves a schedule with events on stages", true, () => setDoc(doc(as("admin"), "editions", ED, "plan", "main"), { ...plan("admin"), stages: [{ id: "s1", name: "Stage 1" }, { id: "s2", name: "Stage 2" }], items: { "ev01-g1": { stage: "s1", order: 1 }, "ev02-g1": { stage: "s2", order: 1 } } }));
+await t("limited stage manager starts an event on their stage", true, () => setDoc(doc(as("stage2"), "public", ED, "status", "ev01-g1"), { status: "active", at: serverTimestamp() }));
+await t("limited stage manager starts an event on another stage", false, () => setDoc(doc(as("stage2"), "public", ED, "status", "ev02-g1"), { status: "active", at: serverTimestamp() }));
+await t("limited stage manager starts an unscheduled event", false, () => setDoc(doc(as("stage2"), "public", ED, "status", "ev07-g1"), { status: "active", at: serverTimestamp() }));
+await t("limited stage manager marks attendance on their stage", true, () => setDoc(doc(as("stage2"), "editions", ED, "att", "ev01-g1__1002"), { att: "Absent", by: people.stage2, name: "S2", at: serverTimestamp() }));
+await t("limited stage manager marks attendance on another stage", false, () => setDoc(doc(as("stage2"), "editions", ED, "att", "ev02-g1__1003"), { att: "Absent", by: people.stage2, name: "S2", at: serverTimestamp() }));
+await t("limited stage manager clears attendance on another stage", false, () => deleteDoc(doc(as("stage2"), "editions", ED, "att", "ev02-g1__1003")));
+await t("stage manager with no stages ticked runs any stage", true, () => setDoc(doc(as("stage"), "public", ED, "status", "ev02-g1"), { status: "active", at: serverTimestamp() }));
+await t("tabulator runs any stage", true, () => setDoc(doc(as("tab"), "editions", ED, "att", "ev02-g1__1003"), { att: "Present", by: people.tab, name: "T", at: serverTimestamp() }));
+await t("admin gives a stage manager stages", true, () => setDoc(doc(as("admin"), "users", "new@x.in"), { role: "stage", name: "N", stages: ["s1", "s2"] }));
+await t("stages that are not a list", false, () => setDoc(doc(as("admin"), "users", "new@x.in"), { role: "stage", stages: "s1" }));
+await t("stage manager gives themselves stages", false, () => setDoc(doc(as("stage2"), "users", people.stage2), { role: "stage", stages: [] }));
 await t("viewer reads attendance", false, () => getDocs(collection(as("viewer"), "editions", ED, "att")));
 // ---------- certificate designs
 const certs = who => ({ templates: { d1: { name: "Design", src: "templates/x.pdf", pages: { "1st": 0 }, boxes: [] } }, assign: { default: "d1" }, by: people[who], at: serverTimestamp() });

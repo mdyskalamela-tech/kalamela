@@ -48,7 +48,7 @@ export function checkCentre(r, config) {
     if (!p.dob) add("People", `${nm}: date of birth missing`, at);
     else if (grp === "none") add("People", `${nm}: born outside every age group – not eligible`, at);
     if (p.phone && !/^\d{10}$/.test(String(p.phone).replace(/\s/g, ""))) add("People", `${nm}: WhatsApp no. must be 10 digits`, at);
-    if (p.sakha && (r.centre.sakhas || []).length && !r.centre.sakhas.includes(p.sakha)) add("People", `${nm}: Sakha "${p.sakha}" is not on the Centre's Sakha list`, at);
+    if (p.sakha && (r.centre.sakhas || []).length && !r.centre.sakhas.some(x => nkey(x) === nkey(p.sakha))) add("People", `${nm}: Sakha "${p.sakha}" is not on the Centre's Sakha list`, at);
     const n = r.entries.filter(e => e.pkey === p.key).length;
     if (n > maxInd) add("People", `${nm}: ${n} individual events (max ${maxInd})`, at);
     if (!p.photo && !p.photoUrl) add("Photos", `${nm}: no photo`, at);
@@ -337,13 +337,15 @@ export function eventKeys(config) {
   }
   return out;
 }
-export function startEventEdit(ctx, key = "") {
+function loadAll(ctx, extra) {
   const { S } = ctx; if (!S.loaded.participants || !S.centres.size) return;
   const rs = new Map(), stamps = new Map();
   for (const [cid, c] of [...S.centres.entries()].sort((a, b) => (a[1].name || "").localeCompare(b[1].name || ""))) { rs.set(cid, fromSaved(cid, c, S.participants)); stamps.set(cid, fingerprint(S, cid)); }
-  E = { mode: "event", ed: S.ed, rs, stamps, changed: new Set(), key, seq: 0, add: null };
+  E = { ed: S.ed, rs, stamps, changed: new Set(), seq: 0, ...extra };
   leaveGuard();
 }
+export function startEventEdit(ctx, key = "") { loadAll(ctx, { mode: "event", key, add: null }); }
+export function startTidy(ctx) { loadAll(ctx, { mode: "tidy", only: "", notSame: new Set(), notSameSakha: new Set() }); }
 
 export function vEditEvent(view, ctx, done) {
   const { S, cfg, phase, D } = ctx, config = cfg(), ro = phase() !== "setup", dis = ro ? "disabled" : "";
@@ -553,4 +555,264 @@ export function vEditEvent(view, ctx, done) {
     }
   };
   showIssues();
+}
+
+
+// ================================================================ tidy names, Sakhas and duplicate people
+/** Capitals as in a register: "ANNA MATHEW", "anna mathew" → "Anna Mathew"; "k.p. john" → "K. P. John". Mixed-case words
+ *  ("McKenzie") are kept. For Sakha names (acronyms: true) short all-capital words such as MTC or CSI are kept. */
+const ACRONYMS = new Set(["MTC", "CSI", "CNI", "MTYS", "MDYS", "YMCA", "YWCA", "OCYM", "IPC", "UAE", "USA", "UK"]);
+export function tidyName(t, { acronyms = false } = {}) {
+  t = norm(t).replace(/\s*\.\s*/g, ". ").replace(/\s*,\s*/g, ", ").replace(/\s+/g, " ").replace(/[ ,]+$/, "").trim();
+  return t.split(" ").map(w => {
+    const letters = w.replace(/[^\p{L}]/gu, "");
+    if (!letters) return w;
+    if (acronyms && letters === letters.toUpperCase() && !w.includes(".") && (ACRONYMS.has(letters) || /^\p{Lu}{0,2}MTC$/u.test(letters) || (letters.length <= 4 && !/[AEIOUY]/.test(letters)))) return w;
+    const mixed = letters !== letters.toUpperCase() && letters !== letters.toLowerCase() && !/^\p{Lu}\p{Ll}*$/u.test(letters);
+    if (mixed) return w;
+    // a capital after an apostrophe only for names like D'Souza, not for "Peter's"
+    return w.toLowerCase().replace(/(^|[-.(/])(\p{L})/gu, (m, x, y) => x + y.toUpperCase()).replace(/(['’])(\p{L})(?=\p{L})/gu, (m, x, y) => x + y.toUpperCase());
+  }).join(" ");
+}
+const nkey = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const SAKHA_WORDS = new Set(["mar", "thoma", "marthoma", "mtc", "church", "parish", "sakha", "shakha", "yuvajana", "sakhyam", "ys", "yuvajanasakhyam", "the", "syrian"]);
+/** Sakha spellings that mean the same place compare equal: case, dots, "Mar Thoma Church"/"MTC" and the like are ignored. */
+export function sakhaKey(s) {
+  const full = nkey(String(s ?? "").replace(/\bst\.?\s*/gi, "st "));
+  const filler = w => SAKHA_WORDS.has(w) || (w.length >= 5 && [...SAKHA_WORDS].some(x => x.length >= 5 && lev(w, x) <= 1));   // "mathoma" too
+  const core = full.split(" ").filter(w => !filler(w)).join(" ");
+  return core || full;
+}
+function lev(a, b) {
+  if (a === b) return 0; if (!a.length || !b.length) return a.length || b.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { const cur = [i]; for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[b.length];
+}
+/** Two names that are probably the same person: a missing middle name, a small spelling slip, or the words in another order. */
+export function similarNames(a, b) {
+  a = nkey(a); b = nkey(b); if (!a || !b) return false; if (a === b) return true;
+  const ta = a.split(" "), tb = b.split(" "), [sh, lo] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  if (sh.length >= 2 && sh.every(w => lo.includes(w))) return true;
+  if ([...ta].sort().join(" ") === [...tb].sort().join(" ")) return true;
+  if (ta.length >= 2 && tb.length >= 2 && ta[0] === tb[0] && ta[ta.length - 1] === tb[tb.length - 1]) return true;
+  return lev(a, b) <= (Math.max(a.length, b.length) >= 10 ? 2 : 1);
+}
+const swappedDob = (a, b) => a && b && a !== b && a.slice(0, 4) === b.slice(0, 4) && a.slice(5, 7) === b.slice(8, 10) && a.slice(8, 10) === b.slice(5, 7);
+/** Groups of people in one Centre who are probably the same person. Each group: { keys: [...], why: "..." }. */
+export function findDuplicates(r, notSame = new Set()) {
+  const ps = r.people, parent = ps.map((_, i) => i), why = new Map();
+  const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) {
+    const a = ps[i], b = ps[j];
+    if (notSame.has([a.key, b.key].sort().join("|"))) continue;
+    const photo = (a.photoUrl && a.photoUrl === b.photoUrl) || (a.photo && b.photo && a.photo.url === b.photo.url);
+    const sameName = nkey(a.name) === nkey(b.name);
+    const dobOk = !a.dob || !b.dob || a.dob === b.dob || swappedDob(a.dob, b.dob);
+    let w = "";
+    if (photo) w = "same photo";
+    else if (sameName) w = "same name, different date of birth";
+    else if (dobOk && similarNames(a.name, b.name)) w = swappedDob(a.dob, b.dob) ? "similar name, day and month of birth swapped" : !a.dob || !b.dob ? "similar name, a date of birth missing" : "similar name, same date of birth";
+    if (!w) continue;
+    const ri = find(i), rj = find(j); if (ri !== rj) parent[rj] = ri;
+    why.set(i + "|" + j, w);
+  }
+  const groups = new Map();
+  ps.forEach((p, i) => { const g = find(i); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(i); });
+  // "strong": linked by the same photo, the same name, or a similar name with the same (or swapped) date of birth;
+  // someone linked only through a missing date of birth is shown but not ticked for merging
+  const strong = new Set(); for (const [k, v] of why) if (!/missing/.test(v)) k.split("|").forEach(i => strong.add(+i));
+  return [...groups.values()].filter(g => g.length > 1).map(g => ({ keys: g.map(i => ps[i].key), strong: g.filter(i => strong.has(i)).map(i => ps[i].key),
+    why: [...new Set([...why].filter(([k]) => g.includes(+k.split("|")[0])).map(([, v]) => v))].join("; ") }));
+}
+/** Merge people into `keepKey`: their entries and team places move to the kept person (unless already there), empty details
+ *  are filled from them, and they are removed. Returns how many duplicate entries were dropped. */
+export function mergePeople(r, keepKey, otherKeys) {
+  const K = r.people.find(p => p.key === keepKey); if (!K) return 0;
+  let dropped = 0;
+  for (const ok of otherKeys) {
+    const O = r.people.find(p => p.key === ok); if (!O || O === K) continue;
+    for (const f of ["gender", "sakha", "membership", "phone", "dob"]) if (!K[f] && O[f]) K[f] = O[f];
+    if (!K.photo && !K.photoUrl && (O.photo || O.photoUrl)) K.photo = O.photo || { url: O.photoUrl };
+    r.entries = r.entries.filter(e => {
+      if (e.pkey !== ok) return true;
+      if (r.entries.some(x => x.pkey === keepKey && x.event === e.event)) { dropped++; return false; }
+      e.pkey = keepKey; return true;
+    });
+    for (const t of r.teams) {
+      if (!t.members.some(m => m.pkey === ok)) continue;
+      if (t.members.some(m => m.pkey === keepKey)) { t.members = t.members.filter(m => m.pkey !== ok); dropped++; }
+      else t.members.forEach(m => { if (m.pkey === ok) m.pkey = keepKey; });
+    }
+    r.people = r.people.filter(p => p !== O);
+  }
+  return dropped;
+}
+/**
+ * Sakha spellings in a Centre that probably mean the same Sakha, as groups to decide on (like duplicate people):
+ * same words apart from capitals, punctuation or "Mar Thoma Church"/"MTC", or one or two letters apart.
+ * Each group: { spellings: [{ spelling, people, teams, list, same }], keep, final } – `keep` is the suggested spelling to keep
+ * (the Centre's own list first, then the most used), `final` the same with register capitals, and `same` marks the
+ * spellings that differ from it only in capitals/punctuation/filler words (ticked by default; one-letter-apart ones are not).
+ * Groups of one are included when the spelling's capitals or spacing could be tidied.
+ */
+export function sakhaGroups(r, notSame = new Set()) {
+  const use = new Map(), add = (s2, k) => { if (!s2) return; const u = use.get(s2) || { people: 0, teams: 0, list: false }; if (k === "list") u.list = true; else u[k]++; use.set(s2, u); };
+  (r.centre.sakhas || []).forEach(x => add(x, "list")); r.people.forEach(p => add(p.sakha, "people")); r.teams.forEach(t => add(t.sakha, "teams"));
+  const names = [...use.keys()], key = new Map(names.map(n => [n, sakhaKey(n)]));
+  const parent = new Map(names.map(n => [n, n])), find = n => (parent.get(n) === n ? n : find(parent.get(n)));
+  for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) {
+    if (notSame.has([names[i], names[j]].sort().join("|"))) continue;
+    const a = key.get(names[i]), b = key.get(names[j]);
+    if (a === b || (Math.min(a.length, b.length) >= 5 && lev(a, b) <= (Math.max(a.length, b.length) >= 10 ? 2 : 1))) parent.set(find(names[j]), find(names[i]));
+  }
+  const groups = new Map(); names.forEach(n => { const g = find(n); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(n); });
+  const out = [];
+  for (const g of groups.values()) {
+    const score = n => (use.get(n).list ? 1000 : 0) + use.get(n).people + use.get(n).teams;
+    const keep = [...g].sort((a, b) => score(b) - score(a) || a.localeCompare(b))[0], final = tidyName(keep, { acronyms: true });
+    if (g.length === 1 && (final === keep || notSame.has(keep + "|" + keep))) continue;
+    out.push({ keep, final, spellings: g.sort((a, b) => score(b) - score(a) || a.localeCompare(b)).map(n => ({ spelling: n, ...use.get(n), same: key.get(n) === key.get(keep) })) });
+  }
+  return out.sort((a, b) => a.final.localeCompare(b.final));
+}
+/** Use `to` for every Sakha written `from` in a Centre (people, teams and the Centre's list). */
+export function renameSakha(r, from, to) {
+  to = norm(to); if (!to || from === to) return;
+  r.people.forEach(p => { if (p.sakha === from) p.sakha = to; });
+  r.teams.forEach(t => { if (t.sakha === from) t.sakha = to; });
+  const list = (r.centre.sakhas || []).map(x => (x === from ? to : x));
+  r.centre.sakhas = list.filter((x, i) => list.indexOf(x) === i);
+}
+
+export function vTidy(view, ctx, done) {
+  const { S, cfg, phase, D } = ctx, config = cfg(), ro = phase() !== "setup", dis = ro ? "disabled" : "";
+  const centreName = cid => E.rs.get(cid)?.centre.name || cid;
+  const cids = [...E.rs.keys()].filter(c => !E.only || c === E.only);
+  const gLabel = code => (config.groups || []).find(g => g.code === code)?.label || "";
+  const ch = E.changed.size;
+  const thumb = p => p.photo?.url || p.photoUrl ? `<img class="thumb" src="${esc(p.photo?.url || p.photoUrl)}" alt="Photo of ${esc(p.name)}">` : '<span class="chip bad">no photo</span>';
+
+  // 1. names whose capitals or spacing would change
+  const names = []; for (const cid of cids) for (const p of E.rs.get(cid).people) { const t = tidyName(p.name); if (t && t !== p.name) names.push({ cid, p, t }); }
+  // 2. Sakha spellings that may be the same Sakha, per Centre
+  const sak = cids.flatMap(cid => sakhaGroups(E.rs.get(cid), E.notSameSakha).map(g => ({ cid, ...g })));
+  // 3. probable duplicates
+  const dups = cids.flatMap(cid => findDuplicates(E.rs.get(cid), E.notSame).map(g => ({ cid, ...g })));
+
+  view.innerHTML = `<div class="view ce-view">
+    <div class="vhead"><div><h2>Tidy names and duplicates</h2>
+      <p>Centre forms spell names and Sakhas in different ways, which shows on lists and certificates and can make one person into two (with two chest numbers). Check the suggestions, apply the ones that are right, then save. Saving works like uploading each changed Centre again; then build the event lists again.</p></div>
+      <div class="actions"><button class="btn" id="tdBack">← Centre forms</button><span class="small warn-text" id="tdDirty" ${ch ? "" : "hidden"}>Unsaved: ${ch} Centre${ch === 1 ? "" : "s"}</span>
+        <button class="btn primary" id="tdSave" ${ro ? "disabled" : ""}>Save changes</button></div></div>
+    ${ro ? `<div class="banner info">This year is not being set up, so this is read-only. Switch the year back to Setting up under Years to change names.</div>` : ""}
+    <div class="picker ce-picker"><label class="lbl">Centre <select class="sel" id="tdOnly"><option value="">All Centres</option>${[...E.rs.keys()].map(c => `<option value="${esc(c)}" ${c === E.only ? "selected" : ""}>${esc(centreName(c))}</option>`).join("")}</select></label>
+      <span class="muted small">${dups.length} possible duplicate${dups.length === 1 ? "" : "s"} · ${sak.length} Sakha spelling${sak.length === 1 ? "" : "s"} to check · ${names.length} name${names.length === 1 ? "" : "s"} to tidy</span></div>
+
+    <section class="card" id="tdDups"><h3>1. Possible duplicate people (${dups.length})</h3>
+      <p class="small muted">The same person written two ways gets two chest numbers. Choose the record to keep, tick the ones that are the same person, and press Merge: their entries and team places move to the kept record, and details it lacks (phone, membership no., photo, gender) are copied over. Twins can have similar names and the same date of birth, so compare the photos. If they are different people, press Not the same person.</p>
+      ${dups.map((g, gi) => { const r = E.rs.get(g.cid), ps = g.keys.map(k => r.people.find(p => p.key === k));
+        const def = [...ps].sort((a, b) => (b.chest ? 1 : 0) - (a.chest ? 1 : 0) || (b.photoUrl || b.photo ? 1 : 0) - (a.photoUrl || a.photo ? 1 : 0) || String(a.chest || "").localeCompare(String(b.chest || "")))[0];
+        const ev = p => r.entries.filter(e => e.pkey === p.key).map(e => e.event).concat(r.teams.filter(t => t.members.some(m => m.pkey === p.key)).map(t => t.event + " (team)"));
+        return `<div class="ce-team td-dup" data-dup="${gi}"><div class="small"><b>${esc(centreName(g.cid))}</b> · ${esc(g.why)}</div>
+          <div class="scroll"><table class="ce-table"><thead><tr><th>Keep</th><th>Merge</th><th>Photo</th><th>Chest</th><th>Name</th><th>Date of birth</th><th>Gender</th><th>Sakha</th><th>WhatsApp</th><th>Events</th></tr></thead><tbody>
+          ${ps.map(p => `<tr><td><input type="radio" name="keep${gi}" value="${esc(p.key)}" ${p === def ? "checked" : ""} ${dis} aria-label="Keep ${esc(p.name)}"></td>
+            <td><input type="checkbox" data-mg="${gi}" value="${esc(p.key)}" ${g.strong.includes(p.key) || p === def ? "checked" : ""} ${dis} aria-label="Merge ${esc(p.name)}"></td><td>${thumb(p)}</td><td class="num">${esc(p.chest || "—")}</td>
+            <td>${esc(p.name)}</td><td class="nowrap">${p.dob ? esc(fmtDate(p.dob)) : "—"}${p.dob ? ` <span class="muted small">${esc(gLabel(groupForDob(config, p.dob)))}</span>` : ""}</td><td>${esc(p.gender || "—")}</td><td>${esc(p.sakha || "")}</td><td>${esc(p.phone || "")}</td>
+            <td class="small">${esc(ev(p).join(", ") || "—")}</td></tr>`).join("")}</tbody></table></div>
+          <div class="actions"><button class="btn primary" data-merge="${gi}" ${dis}>Merge into the one kept</button><button class="btn" data-notsame="${gi}" ${dis}>Not the same person</button></div></div>`; }).join("") || '<div class="banner ok small">No likely duplicates found.</div>'}
+    </section>
+
+    <section class="card" id="tdSak"><h3>2. Sakha spellings (${sak.length})</h3>
+      <p class="small muted">Spellings that may be the same Sakha are shown together, like duplicate people. Choose the spelling to keep, tick the ones that are the same Sakha, check the final spelling, and press Merge. Ticked spellings are changed everywhere in that Centre: participants, teams and the Centre's Sakha list. If they are different Sakhas, press Not the same Sakha.</p>
+      ${sak.map((g, gi) => `<div class="ce-team td-sk" data-skg="${gi}"><div class="small"><b>${esc(centreName(g.cid))}</b></div>
+        <div class="scroll"><table class="ce-table"><thead><tr><th>Keep</th><th>${g.spellings.length > 1 ? "Merge" : ""}</th><th>Written as</th><th>People</th><th>Teams</th><th>On the Centre's list</th></tr></thead><tbody>
+        ${g.spellings.map(x => `<tr><td><input type="radio" name="skkeep${gi}" value="${esc(x.spelling)}" data-final="${esc(tidyName(x.spelling, { acronyms: true }))}" ${x.spelling === g.keep ? "checked" : ""} ${dis} aria-label="Keep ${esc(x.spelling)}"></td>
+          <td>${g.spellings.length > 1 ? `<input type="checkbox" data-skm="${gi}" value="${esc(x.spelling)}" ${x.same || x.spelling === g.keep ? "checked" : ""} ${dis} aria-label="Merge ${esc(x.spelling)}">` : ""}</td>
+          <td>${esc(x.spelling)}</td><td class="num">${x.people}</td><td class="num">${x.teams}</td><td>${x.list ? "yes" : "—"}</td></tr>`).join("")}</tbody></table></div>
+        <div class="ce-add-row"><label class="lbl col">Final spelling<input class="in" data-skfinal="${gi}" value="${esc(g.final)}" maxlength="100" ${dis}></label>
+          <span class="actions"><button class="btn primary" data-skmerge="${gi}" ${dis}>${g.spellings.length > 1 ? "Merge" : "Use this spelling"}</button>${g.spellings.length > 1 ? `<button class="btn" data-sknot="${gi}" ${dis}>Not the same Sakha</button>` : `<button class="btn" data-sknot="${gi}" ${dis}>Keep as written</button>`}</span></div></div>`).join("") || '<div class="banner ok small">Every Sakha is written one way.</div>'}
+    </section>
+
+    <section class="card"><h3>3. Capitals and spacing in names (${names.length})</h3>
+      <p class="small muted">ALL CAPITALS or all small letters become "Anna Mathew"; extra spaces go. Untick any you want to keep as written, or change the new spelling.</p>
+      ${names.length ? `<div class="actions"><label class="lbl"><input type="checkbox" id="tdAll" checked ${dis}> All</label>${ro ? "" : '<button class="btn primary" id="tdNamesApply">Apply to the ticked names</button>'}</div>
+      <div class="scroll"><table class="ce-table"><thead><tr><th></th><th>Centre</th><th>Written as</th><th>Becomes</th></tr></thead><tbody>
+      ${names.map((x, i) => `<tr><td><input type="checkbox" data-nm="${i}" checked ${dis} aria-label="Tidy ${esc(x.p.name)}"></td><td>${esc(centreName(x.cid))}</td><td>${esc(x.p.name)}</td><td><input class="in" data-nmto="${i}" value="${esc(x.t)}" maxlength="100" ${dis} aria-label="New spelling"></td></tr>`).join("")}
+      </tbody></table></div>` : '<div class="banner ok small">All names are tidy.</div>'}
+    </section>
+  </div>`;
+
+  const touch = cid => { E.changed.add(cid); };
+  const redraw = msg => { const y = window.scrollY; vTidy(view, ctx, done); window.scrollTo(0, y); if (msg) toast(msg); };
+  $("#tdOnly").onchange = e => { E.only = e.target.value; redraw(); };
+  $$("[data-merge]", view).forEach(b => b.onclick = () => {
+    const g = dups[+b.dataset.merge], r = E.rs.get(g.cid), keep = $(`input[name="keep${b.dataset.merge}"]:checked`, view)?.value;
+    if (!keep) return toast("Choose the record to keep.", "bad");
+    const ticked = new Set($$(`[data-mg="${b.dataset.merge}"]:checked`, view).map(c => c.value));
+    const others = g.keys.filter(k => k !== keep && ticked.has(k)), K = r.people.find(p => p.key === keep);
+    if (!others.length) return toast("Tick the records to merge into the one kept.", "bad");
+    const dropped = mergePeople(r, keep, others); touch(g.cid);
+    redraw(`Merged into ${K.name}${dropped ? ` (${dropped} duplicate entr${dropped === 1 ? "y" : "ies"} dropped)` : ""} – not saved yet`);
+  });
+  $$("[data-notsame]", view).forEach(b => b.onclick = () => {
+    const g = dups[+b.dataset.notsame];
+    for (let i = 0; i < g.keys.length; i++) for (let j = i + 1; j < g.keys.length; j++) E.notSame.add([g.keys[i], g.keys[j]].sort().join("|"));
+    redraw();
+  });
+  $$("[data-skg]", view).forEach(card => {
+    const gi = +card.dataset.skg, g = sak[gi];
+    // choosing another spelling to keep suggests it (with register capitals) as the final spelling
+    $$(`input[name="skkeep${gi}"]`, card).forEach(rb => rb.onchange = () => { $(`[data-skfinal="${gi}"]`, card).value = rb.dataset.final;
+      const c = $(`[data-skm="${gi}"][value="${CSS.escape(rb.value)}"]`, card); if (c) c.checked = true; });
+  });
+  $$("[data-skmerge]", view).forEach(b => b.onclick = () => {
+    const gi = +b.dataset.skmerge, g = sak[gi], r = E.rs.get(g.cid), card = b.closest("[data-skg]");
+    const final = norm($(`[data-skfinal="${gi}"]`, card).value);
+    if (!final) return toast("Type the final spelling.", "bad");
+    const ticked = g.spellings.length > 1 ? $$(`[data-skm="${gi}"]:checked`, card).map(c => c.value) : [g.spellings[0].spelling];
+    if (!ticked.length) return toast("Tick the spellings to merge.", "bad");
+    for (const sp of ticked) renameSakha(r, sp, final);
+    // spellings left unticked are a different Sakha: don't suggest them again with this one
+    for (const x of g.spellings) if (!ticked.includes(x.spelling)) E.notSameSakha.add([x.spelling, final].sort().join("|"));
+    touch(g.cid); redraw(`${ticked.length > 1 ? `${ticked.length} spellings merged into` : "Sakha now written"} “${final}” – not saved yet`);
+  });
+  $$("[data-sknot]", view).forEach(b => b.onclick = () => {
+    const g = sak[+b.dataset.sknot], sp = g.spellings.map(x => x.spelling);
+    for (const x of sp) E.notSameSakha.add(x + "|" + x);   // and leave each spelling as written
+    for (let i = 0; i < sp.length; i++) for (let j = i + 1; j < sp.length; j++) E.notSameSakha.add([sp[i], sp[j]].sort().join("|"));
+    redraw();
+  });
+  if ($("#tdAll")) $("#tdAll").onchange = e => $$("[data-nm]", view).forEach(c => (c.checked = e.target.checked));
+  if ($("#tdNamesApply")) $("#tdNamesApply").onclick = () => {
+    let n = 0;
+    for (const c of $$("[data-nm]", view)) { if (!c.checked) continue; const x = names[+c.dataset.nm], to = norm($(`[data-nmto="${c.dataset.nm}"]`, view).value); if (to && to !== x.p.name) { x.p.name = to; touch(x.cid); n++; } }
+    redraw(n ? `${n} name${n === 1 ? "" : "s"} tidied – not saved yet` : "Nothing to change");
+  };
+
+  $("#tdBack").onclick = async () => {
+    if (E.changed.size && !(await confirmBox($("#tdDups"), { title: "Discard your changes?", body: `Changes to ${[...E.changed].map(centreName).join(", ")} are not saved.`, confirmLabel: "Discard", danger: true }))) return;
+    E = null; window.onbeforeunload = null; done("");
+  };
+  $("#tdSave").onclick = async () => {
+    if (!E.changed.size) return toast("Nothing to save yet.");
+    const block = [...E.changed].flatMap(cid => checkCentre(E.rs.get(cid), config).filter(x => x.block).map(x => `${centreName(cid)}: ${x.msg}`));
+    if (block.length) return toast(`Can't save: ${block.slice(0, 2).join("; ")}${block.length > 2 ? "…" : ""}. Fix it under Edit entries.`, "bad");
+    const btn = $("#tdSave"); btn.disabled = true; const saved = [];
+    try {
+      const todo = [...E.changed];
+      for (const [n, cid] of todo.entries()) {
+        btn.textContent = `Saving ${n + 1} of ${todo.length}…`;
+        const r = E.rs.get(cid), { imp, stamp } = await saveOne(ctx, cid, r, E.stamps.get(cid), config);
+        D.logAdmin(S.ed, "edit-centre", `${r.centre.name}: names, Sakhas and duplicates tidied on the website (${imp.people.length} people)`);
+        E.changed.delete(cid); E.stamps.set(cid, stamp); saved.push(r.centre.name);
+      }
+      E = null; window.onbeforeunload = null;
+      done(`<div class="banner ok"><b>Saved: ${esc(saved.join(", "))}.</b> Build the event lists again (below) so the lists, chest numbers and admit cards use the tidied names.</div>`);
+      toast(`${saved.length} Centre${saved.length === 1 ? "" : "s"} saved`, "ok");
+    } catch (e) {
+      console.warn(e); btn.disabled = false; btn.textContent = "Save changes";
+      toast((saved.length ? `Saved ${saved.join(", ")}. Not saved: ` : "") + saveError(e), "bad");
+    }
+  };
 }
