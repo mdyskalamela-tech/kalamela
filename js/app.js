@@ -3,6 +3,7 @@
 
 import * as D from "./db.js";
 import { computeAll, groupLabel, LETTERS } from "./compute.js";
+import { stageSections, stageListsPdf, stageListsXlsx, fileSafe } from "./exports.js";
 import { $, $$, esc, fmt, isNum, parseMark, toast, pill, placeClass, enqueue, downloadXlsx, icon, fmtTime, confirmBox } from "./util.js";
 import { DEFAULT_CONFIG } from "./defaults.js";
 import { SITE_NAME, ORG_NAME } from "./config.js";
@@ -19,7 +20,8 @@ export const S = {
   lists: new Map(), marks: new Map(), intake: new Map(), decisions: new Map(), locks: new Map(),
   plan: null, status: new Map(), att: new Map(),   // schedule, live stage progress, stage attendance
   myStages: [],   // the stages a stage manager may run (set under Team & roles; none = every stage)
-  myCentre: "", request: null, requests: new Map(), myResult: null, centreResults: new Map(),   // Centre secretaries: their Centre, its change request, its published results
+  myCentre: "", request: null, requests: new Map(), myResult: null, centreResults: new Map(),
+  teamNos: { nos: {} },   // team chest numbers drawn by lot, one per Sakha   // Centre secretaries: their Centre, its change request, its published results
   certSetup: null,   // certificate designs (null = the built-in Diocese design)
   centres: new Map(), participants: new Map(), payments: new Map(),
   loaded: {}, R: null, edUnsubs: [], peopleWatched: false,
@@ -184,7 +186,7 @@ function selectEdition(id) {
   stopEdition(); S.ed = id; store.set("ed", id);
   for (const m of [S.lists, S.marks, S.intake, S.decisions, S.locks, S.centres, S.participants, S.payments, S.status, S.att]) m.clear();
   S.plan = null; S.certSetup = null; draft.clear(); bases.clear(); kinds.clear(); S.loaded = {};
-  S.request = null; S.requests.clear(); S.myResult = null; S.centreResults.clear();
+  S.request = null; S.requests.clear(); S.myResult = null; S.centreResults.clear(); S.teamNos = { nos: {} };
   const on = (name, map) => S.edUnsubs.push(D.watchCol(id, name, m => { map.clear(); for (const [k, v] of m) map.set(k, v); S.loaded[name] = true; renderAll(); }, permErr));
   S.edUnsubs.push(D.watchEdition(id, e => { S.edition = e; renderAll(); }, permErr));
   if (S.role === "secretary") {   // only their own Centre: its form and participants, its change request, its published results
@@ -206,7 +208,8 @@ function selectEdition(id) {
   S.edUnsubs.push(D.watchPlan(id, p => { S.plan = p; renderAll(); }, permErr));
   S.edUnsubs.push(D.watchCertSetup(id, c => { S.certSetup = c; renderAll(); }, () => { S.certSetup = null; }));   // before the rules allow it, the built-in design is used
   S.edUnsubs.push(D.watchStageStatus(id, m => { S.status.clear(); for (const [k, v] of m) S.status.set(k, v); renderAll(); }, permErr));
-  if (can.chief()) { on("centres", S.centres); on("payments", S.payments); on("requests", S.requests); on("centreResults", S.centreResults); }
+  if (can.chief()) { on("centres", S.centres); on("payments", S.payments); on("requests", S.requests); on("centreResults", S.centreResults);
+    if (D.watchTeamNos) S.edUnsubs.push(D.watchTeamNos(id, t => { S.teamNos = t || { nos: {} }; renderAll(); }, permErr)); }
   renderAll();
 }
 function watchPeople() {
@@ -769,6 +772,10 @@ function vLists(view) {
   view.innerHTML = `<div class="view">
     <div class="vhead"><div><h2>Event lists</h2><p>Who is in each event, for stage managers and the intake desk.</p></div>
       <div class="actions">${printBtn("Print this list")}<button class="btn" id="dlLists">Download all lists (.xlsx)</button></div></div>
+    <section class="panel card noprint" id="smBox"><h3>Lists for stage managers</h3>
+      <p class="small muted">Every event with its entries (chest number, name, Sakha and Centre; team members for team events), sorted by event${(S.plan?.stages || []).length ? " and grouped by stage in running order, with planned times" : ""}, with a Present box to tick. Each stage starts on a new page.</p>
+      <div class="picker">${(S.plan?.stages || []).length ? `<select class="sel" id="smStage" aria-label="Stage"><option value="">All stages</option>${S.plan.stages.map(st => `<option value="${esc(st.id)}">${esc(st.name)}</option>`).join("")}</select>` : ""}
+        <button class="btn primary" id="smPdf">Download PDF</button><button class="btn" id="smXlsx">All events in one sheet (.xlsx)</button></div></section>
     <div class="picker"><select class="sel" id="listPick" aria-label="Event">${eventOptions(listKey_)}</select><span class="muted">${e.n} entr${e.n === 1 ? "y" : "ies"}</span></div>
     <h2 class="printonly">${esc(e.ev)} · ${esc(gl(e.grp))}</h2>
     <div class="panel scroll"><table><thead><tr><th>${team ? "Team" : "Chest"}</th><th>Name</th><th>Sakha</th><th>Centre</th><th>${team ? "Members" : "Gender"}</th></tr></thead><tbody>
@@ -780,6 +787,20 @@ function vLists(view) {
     rows: [[`${x.ev} · ${gl(x.grp)}`], [], [x.grp === "op" ? "Team" : "Chest", "Name", "Sakha", "Centre", x.grp === "op" ? "Members" : "Gender"],
       ...x.rows.map(r => [r.e.id, r.e.name, r.e.sakha, r.e.centre, x.grp === "op" ? (r.e.members || []).map(m => m.name).join(", ") : r.e.gender])],
   })));
+  const smSections = () => { const st = $("#smStage")?.value || ""; return { st, sections: stageSections(S, st) }; };
+  const smFile = st => `Kalamela_${S.ed}_Stage_manager_list${st ? "_" + fileSafe((S.plan.stages.find(x => x.id === st) || {}).name) : ""}`;
+  $("#smPdf").onclick = () => {
+    const { st, sections } = smSections();
+    if (!sections.length) return toast("Nothing on that stage yet. Place events on it under Settings → Schedule.", "bad");
+    const date = cfg().eventDate;
+    try { stageListsPdf(sections, { year: S.edition?.name || S.ed, when: date ? new Date(date + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "", venue: cfg().venue }, gl, smFile(st) + ".pdf"); }
+    catch (err) { console.error(err); toast("Couldn't make the PDF. Reload the page and try again.", "bad"); }
+  };
+  $("#smXlsx").onclick = () => {
+    const { st, sections } = smSections();
+    if (!sections.length) return toast("Nothing on that stage yet. Place events on it under Settings → Schedule.", "bad");
+    stageListsXlsx(sections, gl, smFile(st) + ".xlsx");
+  };
   wirePrint(view);
 }
 

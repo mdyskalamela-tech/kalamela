@@ -30,6 +30,7 @@ For setup and yearly use, read **ADMIN_GUIDE.md** first. This section is for who
 | `js/stage.js` | Schedule screen (stages/rooms, running order, planned times), Stage screen for stage managers, and the data published for participants |
 | `js/entries.js` | Centre forms → Edit entries (one Centre, with Tidy up: merging duplicate people, correcting Sakha names, cleaning names and WhatsApp numbers) and Edit by event (every Centre, one event at a time). Loads saved Centres into an editor, checks them with the upload's rules, and saves them the same way as an upload (chest numbers and photos kept) |
 | `js/secretary.js` | Centre secretaries: My Centre's entries (changes sent for approval) and My Centre's results (published by an admin) |
+| `js/exports.js` | Lists to hand out: per-Centre lists for Centre secretaries (participants, chest numbers, events, team numbers) and stage manager lists (events by stage in running order), as PDF (jsPDF) or Excel |
 | `js/importer.js` | Reads a Centre's Excel form: the Centre registration form (sheets "Individuals Group I/II", one sheet per team, "Declaration") or the website's own entry form; checks it against the rules; extracts photos |
 | `js/autoplan.js` | Auto-plan: builds a schedule from the event lists (no participant clashes; First → Middle → Last on every stage; lunch; buffers). Pure functions, no screen or database |
 | `me.html`, `js/me.js` | "My Kalamela": public page for participants (no sign-in) – their events, stages, times, live stage progress and where to go next |
@@ -43,11 +44,12 @@ For setup and yearly use, read **ADMIN_GUIDE.md** first. This section is for who
 
 ## Data model (Firestore)
 ```
-users/{email}                       role: admin | chief | tabulator | viewer
+users/{email}                       role: admin | chief | tabulator | stage | secretary | viewer; stages[] (stage managers); centre (secretaries)
 editions/{year}                     name, phase: setup | live | archived, config (rules), listsBuiltAt
 editions/{year}/centres/{id}        one Centre's form: details, Sakhas, entries, teams, issues, food
 editions/{year}/participants/{pid}  person: name, gender, dob, group, Sakha, Centre, chest, photo (small JPEG)
 editions/{year}/lists/{key}         one event list, e.g. ev05-g1, with entries {eid, id (chest/team), name, …}
+editions/{year}/teamNos/main        team chest numbers drawn by lot: nos {"Centre|sakha": {no, centre, sakha}}; one number per Sakha for all its team events (team entry eid = {listKey}__t{no})
 editions/{year}/marks/{eid}         judges' marks for one entry + who entered and who verified, with server times
 editions/{year}/intake/{key}        sheets received, venue, operator
 editions/{year}/decisions/{eid}     committee decision on a tie
@@ -76,6 +78,7 @@ editions/{year}/audit/{auto}        every marks save, decision, import and phase
 - A stage manager limited to some stages (`stages` on their `users` document) can start events and mark attendance only for events scheduled on those stages; none listed = every stage.
 - A Centre secretary (`role: secretary`, `centre` on their `users` document) can read only their own Centre's form, participants (queried by `centreId`), change request and published results. They write only `requests/{their Centre}` while the year is Setting up; only an admin can approve or reject it (the admin's own save writes the entries). Published results (`centreResults/{Centre}`) are written by admins.
 - Only the owner can move a year from Live back to Setting up, or reopen an archived year.
+- Team chest numbers (`teamNos/main`) are read and written only by admins and the chief tabulator, only while the year is Setting up, with only `nos`, `by` (their own email) and `at`.
 - While a year is Live, the scoring rules (`config`) can't be changed except by the owner.
 - A tie decision stores the score and rank of the tie it settles (`score`, `rank`); it counts only while the entry is still tied at that score and rank, so corrected marks always win over an old decision.
 - Intake, decision, payment and audit documents only accept their expected fields; marks lists are capped at 10 criteria.

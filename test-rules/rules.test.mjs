@@ -215,6 +215,13 @@ await t("secretary reads their Centre's results", true, () => getDoc(doc(as("sec
 await t("secretary reads another Centre's results", false, () => getDoc(doc(as("sec"), "editions", ED, "centreResults", "goa")));
 await t("admin adds a Centre secretary with a Centre", true, () => setDoc(doc(as("admin"), "users", "newsec@x.in"), { role: "secretary", name: "N", centre: "goa" }));
 await t("secretary changes their own Centre", false, () => setDoc(doc(as("sec"), "users", people.sec), { role: "secretary", centre: "goa" }));
+// team chest numbers (one per Sakha, drawn by lot): chief/admin while setting up
+await t("chief saves team numbers in setup", true, () => setDoc(doc(as("chief"), "editions", ED, "teamNos", "main"), { nos: { "Kalyan|st thomas": { no: 3, centre: "Kalyan", sakha: "St Thomas" } }, by: people.chief, at: serverTimestamp() }));
+await t("chief saves team numbers while live", false, () => setDoc(doc(as("chief"), "editions", LIVE, "teamNos", "main"), { nos: {}, by: people.chief, at: serverTimestamp() }));
+await t("tabulator saves team numbers", false, () => setDoc(doc(as("tab"), "editions", ED, "teamNos", "main"), { nos: {}, by: people.tab, at: serverTimestamp() }));
+await t("team numbers in someone else's name", false, () => setDoc(doc(as("chief"), "editions", ED, "teamNos", "main"), { nos: {}, by: people.admin, at: serverTimestamp() }));
+await t("team numbers in another document", false, () => setDoc(doc(as("chief"), "editions", ED, "teamNos", "other"), { nos: {}, by: people.chief, at: serverTimestamp() }));
+await t("secretary reads team numbers", false, () => getDoc(doc(as("sec"), "editions", ED, "teamNos", "main")));
 await t("viewer reads attendance", false, () => getDocs(collection(as("viewer"), "editions", ED, "att")));
 // ---------- certificate designs
 const certs = who => ({ templates: { d1: { name: "Design", src: "templates/x.pdf", pages: { "1st": 0 }, boxes: [] } }, assign: { default: "d1" }, by: people[who], at: serverTimestamp() });

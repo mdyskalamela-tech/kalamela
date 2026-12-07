@@ -284,7 +284,7 @@ main{padding-block:24px 72px}
 .marks-tools{display:flex;gap:12px;align-items:end;flex-wrap:wrap;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
 .marks-search{flex:1 1 260px;max-width:420px}
 .marks-tools .small{padding-bottom:9px}
-tr[hidden]{display:none!important}
+tr[hidden],.card[hidden],.panel[hidden]{display:none!important}
 .stage-focus{border:1px solid var(--ok);background:var(--ok-bg);border-radius:14px;padding:16px 18px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .stage-focus h3{font-size:20px}
 .stage-focus .focus-meta{color:var(--muted);font-size:13px}
@@ -623,3 +623,4 @@ a.btn{text-decoration:none}
 .td-sugg{padding:2px 8px;font-size:12.5px;margin:1px 0;text-align:left;white-space:normal}
 .ce-team{min-width:0}
 .ce-team-h{grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr))}
+.tn-table .tn-no{width:80px;text-align:center;font-weight:600}

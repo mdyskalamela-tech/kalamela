@@ -126,6 +126,13 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reply', 'decidedBy', 'decidedAt']);
         allow delete: if isAdmin() || (mySecretaryOf(cid) && resource.data.status == 'pending' && inSetup(ed));
       }
+      // Team chest numbers: one per Sakha, drawn by lot, set while the year is being set up
+      match /teamNos/{id} {
+        allow read: if isChief();
+        allow write: if isChief() && inSetup(ed) && id == 'main'
+          && request.resource.data.keys().hasOnly(['nos', 'by', 'at']) && request.resource.data.nos is map
+          && request.resource.data.by == myEmail();
+      }
       // Results published for Centre secretaries: each sees only their own Centre's document
       match /centreResults/{cid} {
         allow read: if isChief() || mySecretaryOf(cid);

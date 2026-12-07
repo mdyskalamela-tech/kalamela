@@ -34,6 +34,9 @@ Use a staging copy and test with real test accounts for each role. Do not use th
 - [ ] Centre secretary: sees only their Centre; sends a correction with a note; it shows as waiting; admin reviews the differences, rejects with a reason (secretary sees it), then approves the next one; chest numbers stay; once Live nothing can be sent; after publishing, the secretary sees only their Centre's announced results.
 - [ ] Tie → committee decides 1st/2nd → tabulator corrects a tied entry's marks: places follow the new marks, and Results & ties shows the old decision as no longer used.
 - [ ] Edit by event: each event and group shows every Centre's entries; ‹ › step through events; changes in several events are kept until Save.
+- [ ] Team chest numbers: draw lots; every Sakha with a team gets a different number; type one number by hand and save; build the lists; every team event shows that Sakha's same number; build again and the numbers stay; a team with no Sakha is listed as left out; once Live the card is locked.
+- [ ] Participants → Lists for Centre secretaries: All Centres PDF has one Centre per page; one Centre's Excel lists every participant with chest number and events, team events with the team number, and the team entries; numbers match the admit cards and event lists.
+- [ ] Event lists → Lists for stage managers: All stages PDF starts each stage on a new page with events in running order; one stage gives only that stage; team events show team number and members; the one-sheet Excel opens and sorts.
 - [ ] Edit by event: add an existing person and a + New person; change a place; edit a team's members; save; only those Centres change; build gives the new person a chest number.
 
 ### Overview dashboard

@@ -1,28 +1,28 @@
-Kalamela website – update of 7 Dec 2026 (includes everything from 6 Dec)
-  • NEW: Centre secretary role – sees only their own Centre; corrections need an admin's approval;
-         no changes once the year is Live; sees their Centre's results after you publish them
-  • Edit entries per Centre, with Tidy up (duplicates, Sakha names, clean details); Edit by event
-  • Team & roles: stage managers limited to chosen stages; Centre secretaries tied to their Centre
-  • Fees with food, working and balance; tie decisions follow corrected marks; photo matching fixes
+Kalamela website – update of 7 Dec 2026, version 3 (includes everything from 6 and 7 Dec)
+  • NEW: Lists for Centre secretaries (Participants & admit cards) – each Centre's participants with
+         chest numbers and events, team events with team numbers – PDF or Excel, one Centre or all
+  • NEW: Lists for stage managers (Event lists) – every event's entries by stage in running order,
+         with a Present box – PDF per stage or all stages, or one Excel sheet
+  • Team chest numbers drawn by lot, one per Sakha (version 2)
+  • Centre secretary role; Edit entries with Tidy up; Edit by event; stage managers per stage;
+    fees with food; tie decisions follow corrected marks; photo matching fixes
 
-Files (upload to GitHub keeping the same folders – this package replaces the 6 Dec one):
+Files (upload to GitHub keeping the same folders – this package replaces the earlier 7 Dec ones):
   firestore.rules
-  js/secretary.js (new), js/entries.js, js/admin.js, js/app.js, js/compute.js, js/db.js,
-  js/importer.js, js/stage.js, js/util.js
+  js/exports.js (new), js/secretary.js, js/entries.js, js/admin.js, js/app.js, js/compute.js,
+  js/db.js, js/importer.js, js/stage.js, js/util.js
   css/app.css
   ADMIN_GUIDE.md, README.md, UX_QA_CHECKLIST.md
+  (If you already uploaded version 2, only these changed: js/exports.js (new), js/admin.js,
+   js/app.js, css/app.css and the three .md files. The rules did not change since version 2.)
 
 Order:
-1. Firebase console → Firestore Database → Rules: paste THIS firestore.rules and press Publish.
-   Do this before uploading the code: without it Centre secretaries can't sign in to their Centre,
-   tie decisions can't be saved, and stage managers aren't limited to their stages.
+1. If you haven't since version 2: Firebase console → Firestore Database → Rules: paste THIS
+   firestore.rules and press Publish.
 2. Upload the files to github.com/nelsonsvarghese-ctrl/kalamela, then sync the Diocese fork
    (mdyskalamela-tech/kalamela → Sync fork → Update branch).
 3. Wait a minute, open the site, press Ctrl+Shift+R (hard refresh) on every laptop/phone in use.
-4. If not done yet: upload the Centre forms again, then for each Centre: Edit entries → Tidy up → Save.
-5. Settings → Team & roles: add each Centre secretary (role "Centre secretary") and choose their Centre;
-   tick each stage manager's stage(s).
-6. Rebuild event lists. Chest numbers already given stay.
+4. If not done yet: fix Sakha names (Edit entries → Tidy up), draw Team chest numbers, rebuild lists.
+5. Participants & admit cards → Lists for Centre secretaries → All Centres → Download PDF.
+6. Plan the schedule (Settings → Schedule), then Event lists → Lists for stage managers → Download PDF.
 7. Optional: run test-rules on a laptop (npm install, npm test) – expect 0 failed.
-
-After the Kalamela: Results & ties → Results for Centre secretaries → Publish.

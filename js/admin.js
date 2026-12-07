@@ -8,6 +8,7 @@ import { readCentreForm } from "./importer.js";
 import { startEdit, vEditCentre, startEventEdit, vEditEvent, startReview, vReviewRequest, editingCentre, stopEdit } from "./entries.js";
 import { DEFAULT_CONFIG } from "./defaults.js";
 import { SITE_NAME, ORG_NAME } from "./config.js";
+import { centreListData, centreListsPdf, centreListsXlsx, fileSafe } from "./exports.js";
 
 const clone = o => JSON.parse(JSON.stringify(o));
 const phaseName = p => ({ setup: "Setting up", live: "Live", archived: "Archived" }[p] || p);
@@ -16,11 +17,13 @@ const fail = e => { console.error(e); toast(e && e.code === "permission-denied" 
 // ================================================================ CENTRE FORMS
 let pending = [];   // parsed forms waiting to be saved
 let buildMsg = "", editMsg = "";
+const tn = { dirty: false, vals: {} };   // team chest numbers being edited
 const ms = t => (t && typeof t.toMillis === "function" ? t.toMillis() : t ? Date.parse(t) || 0 : 0);
 export function vCentres(view, ctx) {
   const { S, cfg, phase, D } = ctx;
   ctx.watchPeople();
   const setup = phase() === "setup", isAdmin = ctx.can.admin();
+  if (tn.ed !== S.ed) { tn.ed = S.ed; tn.dirty = false; tn.vals = {}; }
   // editing one Centre's entries: the editor takes over this screen until it is saved or closed
   const ed = editingCentre();
   if (ed && (ed.ed !== S.ed || (ed.mode === "centre" && !S.centres.has(ed.cid)))) stopEdit();
@@ -41,6 +44,7 @@ export function vCentres(view, ctx) {
       <input type="file" id="cf" accept=".xlsx" multiple aria-label="Centre forms (.xlsx)" ${setup ? "" : "disabled"}>
       <div id="pending" style="display:grid;gap:10px"></div></section>` : `<div id="pending" hidden></div>`}
     <section class="card"><div class="ce-h"><h3>${isAdmin ? "2. " : ""}Centres received</h3><span class="actions"><button class="btn" id="byEvent" disabled>${setup ? "Edit by event" : "View by event"}</button></span></div><div id="centresTable"></div></section>
+    <section class="card"><h3>Team chest numbers (drawn by lot)</h3><div id="teamNoBox"></div></section>
     <section class="card"><h3>${isAdmin ? "3. " : ""}Build event lists and chest numbers</h3>
       <p>Run this after all Centre forms are in. Group chest numbers start at 1001, 2001… in Centre, Sakha and name order. Numbers already given are kept if you build again, so printed admit cards stay valid.</p>
       <div id="buildBox"></div></section></div>`;
@@ -142,10 +146,12 @@ export function vCentres(view, ctx) {
       <p>${built ? `Last built ${esc(fmtTime(built))}: <b>${S.lists.size}</b> event lists.` : "Not built yet."} Centres saved: <b>${S.centres.size}</b>.</p>
       <div><button class="btn primary" id="build" ${setup && S.centres.size && S.loaded.participants ? "" : "disabled"}>${built ? "Rebuild event lists" : "Build event lists and chest numbers"}</button></div><div id="buildOut" class="small">${buildMsg}</div>`;
     $("#build").onclick = async () => {
+      const missing = teamSakhas(S.centres).filter(x => !S.teamNos?.nos?.[x.key]?.no).length;
+      if (missing && !(await confirmBox(el, { title: `${missing} Sakha${missing === 1 ? " has" : "s have"} no team chest number`, body: "Their teams won't be in the event lists until lots are drawn (Team chest numbers, above) and the lists are built again.", confirmLabel: "Build without them", danger: true }))) return;
       if (S.marks.size && !(await confirmBox(el, { title: "Marks already exist", body: `${S.marks.size} entries have marks. Rebuilding keeps chest numbers, but entries removed from Centre forms will drop out of the results.`, confirmLabel: "Rebuild anyway", danger: true }))) return;
       const out = $("#buildOut"); buildMsg = ""; out.textContent = "Building…";
       try {
-        const b = buildLists(cfg(), S.centres, S.participants), at = new Date().toISOString();
+        const b = buildLists(cfg(), S.centres, S.participants, S.teamNos?.nos || {}), at = new Date().toISOString();
         for (const L of b.lists) L.builtAt = at;
         const remove = [...S.lists.keys()].filter(k => !b.lists.some(L => L.key === k));
         await D.writeBuild(S.ed, b.chestUpdates, b.lists, remove);
@@ -158,8 +164,59 @@ export function vCentres(view, ctx) {
   }
   // the year can arrive (or change phase) after this screen was drawn: then draw it again, else just refresh the live parts
   const drawnFor = `${S.ed}|${phase()}|${S.role}`;
-  view._refresh = () => { if (`${S.ed}|${phase()}|${S.role}` !== drawnFor) return vCentres(view, ctx); drawTable(); drawBuild(); };
-  drawPending(); drawTable(); drawBuild();
+  view._refresh = () => { if (`${S.ed}|${phase()}|${S.role}` !== drawnFor) return vCentres(view, ctx); drawTable(); drawBuild(); if (!tn.dirty) drawTeamNos(); };
+  drawPending(); drawTable(); drawBuild(); drawTeamNos();
+
+  // ---------------- team chest numbers: one per Sakha, drawn by lot (on the website or in the hall and typed in)
+  function drawTeamNos() {
+    const el = $("#teamNoBox"); if (!el) return;
+    const saved = S.teamNos?.nos || {}, rows = teamSakhas(S.centres);
+    if (!tn.dirty) tn.vals = Object.fromEntries(rows.map(x => [x.key, saved[x.key]?.no ? String(saved[x.key].no) : ""]));
+    const orphans = Object.entries(saved).filter(([k]) => !rows.some(x => x.key === k));
+    const n = rows.filter(x => tn.vals[x.key]).length;
+    const noSakha = [...S.centres.values()].flatMap(c => (c.teams || []).filter(t => !t.sakha).map(t => `${t.event} (${t.pos}, ${c.name})`));
+    rows.sort((a, b) => (Number(tn.vals[a.key]) || 9999) - (Number(tn.vals[b.key]) || 9999) || a.centre.localeCompare(b.centre) || a.sakha.localeCompare(b.sakha));
+    el.innerHTML = `<p class="small">Every Sakha (church) with a team gets one team chest number by lot, and keeps it for all its team events. Draw the lots here, or draw them in the hall and type the numbers in. Correct Sakha names first (Edit entries → Tidy up): a Sakha written two ways counts as two.</p>
+      ${!rows.length ? '<p class="muted">No teams in the Centre forms yet.</p>' : `
+      <p><b>${n}</b> of <b>${rows.length}</b> Sakhas have a number${tn.dirty ? ' · <span class="warn-text">not saved yet</span>' : ""}.</p>
+      <div class="scroll"><table class="tn-table"><thead><tr><th>Team chest no.</th><th>Sakha</th><th>Centre</th><th>Team events</th></tr></thead><tbody>
+      ${rows.map(x => `<tr><td><input class="in tn-no" data-tn="${esc(x.key)}" inputmode="numeric" maxlength="3" value="${esc(tn.vals[x.key] || "")}" ${setup ? "" : "disabled"} aria-label="Team chest number of ${esc(x.sakha)}"></td><td>${esc(x.sakha)}</td><td>${esc(x.centre)}</td><td class="small">${esc(x.events.join(", "))}</td></tr>`).join("")}
+      </tbody></table></div>
+      ${noSakha.length ? `<p class="small warn-text">${noSakha.length} team${noSakha.length === 1 ? " has" : "s have"} no Sakha, so ${noSakha.length === 1 ? "it can't" : "they can't"} get a team number or be in the event lists until the Sakha is filled in (Edit entries for that Centre): ${esc(noSakha.join("; "))}.</p>` : ""}
+      ${orphans.length ? `<p class="small muted">Numbers kept for Sakhas that no longer have teams (or are now written differently), removed when you save: ${orphans.map(([, v]) => `${esc(v.sakha)} (${esc(v.centre)}) – ${esc(v.no)}`).join("; ")}.</p>` : ""}
+      ${setup ? `<div class="actions"><button class="btn" id="tnDraw" ${rows.some(x => !tn.vals[x.key]) ? "" : "disabled"}>Draw lots for Sakhas without a number</button>
+        <button class="btn" id="tnRedraw" ${n ? "" : "disabled"}>Draw all again</button>
+        <button class="btn primary" id="tnSave" ${tn.dirty ? "" : "disabled"}>Save team numbers</button>${tn.dirty ? ' <button class="btn" id="tnUndo">Undo</button>' : ""}</div>` : '<p class="small muted">Locked: the year is not being set up.</p>'}`}`;
+    const bump = () => { tn.dirty = true; drawTeamNos(); };
+    $$("[data-tn]", el).forEach(i => i.onchange = () => { tn.vals[i.dataset.tn] = i.value.replace(/\D/g, ""); bump(); });
+    const draw = keys => {
+      const used = new Set(rows.filter(x => tn.vals[x.key] && !keys.includes(x.key)).map(x => Number(tn.vals[x.key])));
+      const free = []; for (let k = 1; free.length < keys.length; k++) if (!used.has(k)) free.push(k);
+      // a fair shuffle (Fisher–Yates with the browser's cryptographic random numbers)
+      const rnd = new Uint32Array(free.length); crypto.getRandomValues(rnd);
+      for (let i = free.length - 1; i > 0; i--) { const j = rnd[i] % (i + 1); [free[i], free[j]] = [free[j], free[i]]; }
+      keys.forEach((k, i) => { tn.vals[k] = String(free[i]); });
+      bump();
+    };
+    if ($("#tnDraw")) $("#tnDraw").onclick = () => draw(rows.filter(x => !tn.vals[x.key]).map(x => x.key));
+    if ($("#tnRedraw")) $("#tnRedraw").onclick = async () => {
+      if (!(await confirmBox(el, { title: "Draw every team number again?", body: "All Sakhas get new numbers. If lists are already built or printed, the team numbers on them change when you save and build again.", confirmLabel: "Draw all again", danger: true }))) return;
+      draw(rows.map(x => x.key));
+    };
+    if ($("#tnUndo")) $("#tnUndo").onclick = () => { tn.dirty = false; drawTeamNos(); };
+    if ($("#tnSave")) $("#tnSave").onclick = async () => {
+      const nums = rows.filter(x => tn.vals[x.key]).map(x => Number(tn.vals[x.key]));
+      if (nums.some(v => !Number.isInteger(v) || v < 1 || v > 999)) return toast("Team numbers must be whole numbers from 1 to 999.", "bad");
+      const dup = nums.find((v, i) => nums.indexOf(v) !== i);
+      if (dup) return toast(`Team number ${dup} is given to two Sakhas. Each Sakha needs its own number.`, "bad");
+      const nos = Object.fromEntries(rows.filter(x => tn.vals[x.key]).map(x => [x.key, { no: Number(tn.vals[x.key]), centre: x.centre, sakha: x.sakha }]));
+      try {
+        await D.saveTeamNos(S.ed, nos);
+        D.logAdmin(S.ed, "team-numbers", `${Object.keys(nos).length} team chest numbers saved`);
+        tn.dirty = false; toast("Team numbers saved. Build the event lists again to use them.", "ok"); drawTeamNos();
+      } catch (e) { fail(e); }
+    };
+  }
 }
 
 /** Turn one parsed Centre form into the documents to save. Keeps chest numbers and photos already saved for the same person. */
@@ -183,7 +240,20 @@ export async function centreDocs(r, existing, thumb) {
 }
 
 /** Chest numbers + event lists from the saved Centre forms. Pure: returns what to write. */
-export function buildLists(config, centres, participants) {
+/** One team chest number per Sakha (church), drawn by lot: the key that number is kept under. */
+export const teamKey = (centre, sakha) => `${String(centre || "").trim()}|${String(sakha || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
+/** Every Sakha that has at least one team, with its team events: [{ key, centre, sakha, events: [...] }]. */
+export function teamSakhas(centres) {
+  const m = new Map();
+  for (const [, c] of centres) for (const t of c.teams || []) {
+    if (!t.sakha) continue;
+    const k = teamKey(c.name, t.sakha);
+    if (!m.has(k)) m.set(k, { key: k, centre: c.name, sakha: t.sakha, events: [] });
+    m.get(k).events.push(t.event);
+  }
+  return [...m.values()].sort((a, b) => a.centre.localeCompare(b.centre) || a.sakha.localeCompare(b.sakha));
+}
+export function buildLists(config, centres, participants, teamNos = {}) {
   const warnings = [], chestUpdates = [], chestOf = new Map();
   const groups = config.groups || [];
   for (const [i, g] of groups.entries()) {
@@ -213,13 +283,18 @@ export function buildLists(config, centres, participants) {
   const teams = [];
   for (const [, c] of centres) for (const t of c.teams || []) teams.push({ ...t, centre: c.name });
   teams.sort((a, b) => eventIndex(config, a.event) - eventIndex(config, b.event) || a.centre.localeCompare(b.centre) || a.pos.localeCompare(b.pos));
-  teams.forEach((t, i) => {
-    const id = "T" + String(i + 1).padStart(2, "0"), L = listFor(t.event, "op");
-    L.entries.push({ eid: `${L.key}__${id.toLowerCase()}`, id, name: `${t.sakha} Sakha team`, gender: "", sakha: t.sakha, centre: t.centre, pos: t.pos, notes: t.notes || "",
+  // team chest numbers are drawn by lot, one per Sakha, and the same for all of that Sakha's team events
+  const noTeamNo = new Set();
+  teams.forEach(t => {
+    const no = teamNos[teamKey(t.centre, t.sakha)]?.no;
+    if (!no) { noTeamNo.add(`${t.sakha || "(no Sakha)"} (${t.centre})`); return; }
+    const id = String(no), L = listFor(t.event, "op");
+    L.entries.push({ eid: `${L.key}__t${id}`, id, name: `${t.sakha} Sakha team`, gender: "", sakha: t.sakha, centre: t.centre, pos: t.pos, notes: t.notes || "",
       members: t.members.map(m => { const p = participants.get(m.pid) || {}; return { name: p.name || "?", role: m.role, chest: chestOf.get(m.pid) || "" }; }) });
   });
+  if (noTeamNo.size) warnings.unshift(`${noTeamNo.size} Sakha${noTeamNo.size === 1 ? " has" : "s have"} no team chest number yet, so their teams are not in the event lists: ${[...noTeamNo].join(", ")}. Draw lots under Team chest numbers, then build again.`);
   for (const L of lists.values()) L.entries.sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
-  return { lists: [...lists.values()], chestUpdates, warnings };
+  return { lists: [...lists.values()], chestUpdates, warnings, teamsLeftOut: noTeamNo.size };
 }
 
 // ================================================================ PARTICIPANTS & ADMIT CARDS
@@ -250,7 +325,8 @@ export function vPeople(view, ctx) {
   view.dataset.keep = "1";
   view.innerHTML = `<div class="view">
     <div class="vhead"><div><h2>Participants</h2><p>Everyone from the saved Centre forms, with photos and chest numbers. Switch to admit cards to print them (about 9 per A4 page). Admit cards show only the photo, chest number and events: no name, Sakha or Centre.</p></div>
-      <div class="actions"><button class="btn" id="toggleCards">${peopleCards ? "Show table" : "Show admit cards"}</button><button class="btn" data-print>Print</button><button class="btn primary" id="dlCards">Download admit cards (PDF)</button><button class="btn" id="dlPeople">Download (.xlsx)</button></div></div>
+      <div class="actions"><button class="btn" id="toggleCards">${peopleCards ? "Show table" : "Show admit cards"}</button><button class="btn" data-print>Print</button><button class="btn primary" id="dlCards">Download admit cards (PDF)</button><button class="btn" id="dlPeople">Download (.xlsx)</button><button class="btn" id="secListsBtn" aria-expanded="false" aria-controls="secLists">Lists for Centre secretaries</button></div></div>
+    <section class="panel card" id="secLists" hidden></section>
     <div class="picker"><input class="txt" id="pq" placeholder="Search name, chest, Sakha or Centre" value="${esc(peopleFilter)}" style="flex:1 1 260px;max-width:420px"><span class="muted" id="peopleCount"></span></div>
     <div id="genderBox"></div>
     <div id="peopleBody"></div></div>`;
@@ -271,6 +347,42 @@ export function vPeople(view, ctx) {
   };
   $("#dlPeople").onclick = () => downloadXlsx(`Kalamela_${S.ed}_Participants.xlsx`, [{ name: "Participants", rows: [["Chest", "Name", "Gender", "Date of birth", "Group", "Sakha", "Centre", "Membership", "Phone", "Events", "Team events", "Photo"],
     ...[...S.participants.values()].sort((a, b) => (a.chest || 99999) - (b.chest || 99999)).map(p => [p.chest || "", p.name, p.gender, fmtDate(p.dob), gl(p.group), p.sakha, p.centre, p.membership, p.phone, (p.events || []).join(", "), (p.teams || []).join(", "), p.photo ? "Yes" : "No"])] }]);
+  // Lists for Centre secretaries: each Centre's participants with chest numbers and events, and its teams with team numbers
+  const secBox = $("#secLists");
+  $("#secListsBtn").onclick = () => {
+    secBox.hidden = !secBox.hidden; $("#secListsBtn").setAttribute("aria-expanded", String(!secBox.hidden));
+    if (secBox.hidden) return;
+    const cs = [...S.centres.entries()].sort(([, a], [, b]) => String(a.name).localeCompare(String(b.name)));
+    secBox.innerHTML = `<h3>Lists for Centre secretaries</h3>
+      <p class="small muted">For each Centre: its participants with chest number, group, Sakha and events, then its team entries with the Sakha's team chest number and members. Each Centre starts on a new page (PDF) or sheet (Excel). Build the event lists and draw the team chest numbers first, so every number is there.</p>
+      <div class="picker"><select class="sel" id="secListCentre" aria-label="Centre"><option value="">All Centres (${cs.length})</option>${cs.map(([id, c]) => `<option value="${esc(id)}">${esc(c.name)}</option>`).join("")}</select>
+      <button class="btn primary" id="secListPdf">Download PDF</button><button class="btn" id="secListXlsx">Download Excel</button></div>
+      <div id="secListNote"></div>`;
+    const pick = () => {
+      const id = $("#secListCentre").value, cfgNow = ctx.cfg();
+      const teamNoOf = (centre, sakha) => {
+        const k = teamKey(centre, sakha), n = S.teamNos?.nos?.[k]?.no; if (n) return n;
+        for (const L of S.lists.values()) if (L.grp === "op") { const e = (L.entries || []).find(x => teamKey(x.centre, x.sakha) === k); if (e) return e.id; }
+        return "";
+      };
+      const order = ev => { const i = eventIndex(cfgNow, ev); return i < 0 ? 999 : i; };
+      const data = cs.filter(([cid]) => !id || cid === id).map(([cid, c]) => centreListData(cid, c, S.participants, teamNoOf, gl, order));
+      const noChest = data.reduce((n, d) => n + d.noChest, 0), noTeam = data.reduce((n, d) => n + d.noTeamNo, 0);
+      $("#secListNote").innerHTML = noChest || noTeam ? `<div class="banner warn" style="display:block">${noChest ? `${noChest} participant(s) have no chest number yet: build the event lists first. ` : ""}${noTeam ? `${noTeam} team entr${noTeam === 1 ? "y has" : "ies have"} no team chest number: draw lots under Centre forms → Team chest numbers (a team with no Sakha can't get one).` : ""} The list was still made, with "—" for the missing numbers.</div>` : "";
+      const name = id ? fileSafe(S.centres.get(id)?.name) : "All_Centres";
+      return { data, file: `Kalamela_${S.ed}_Centre_list_${name}` };
+    };
+    $("#secListCentre").onchange = () => { $("#secListNote").innerHTML = ""; };
+    $("#secListPdf").onclick = () => {
+      const { data, file } = pick(); if (!data.length) return toast("No Centre forms saved yet.", "bad");
+      const date = ctx.cfg().eventDate;
+      try {
+        centreListsPdf(data, { year: S.edition?.name || S.ed, when: date ? new Date(date + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "", venue: ctx.cfg().venue }, file + ".pdf");
+        toast(`Centre list${data.length === 1 ? "" : "s"} downloaded (${data.length} Centre${data.length === 1 ? "" : "s"}).`);
+      } catch (e) { console.error(e); toast("Couldn't make the PDF. Reload the page and try again.", "bad"); }
+    };
+    $("#secListXlsx").onclick = () => { const { data, file } = pick(); if (!data.length) return toast("No Centre forms saved yet.", "bad"); centreListsXlsx(data, file + ".xlsx"); };
+  };
   // Set a participant's gender (and in the event lists, so results use it without rebuilding)
   view.onchange = async e => {
     const sel = e.target.closest("[data-gender]"); if (!sel || view.dataset.v !== "people") return;

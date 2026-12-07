@@ -74,6 +74,10 @@ export async function myCentre() {
   try { const d = await getDoc(doc(db, "users", myEmail)); return d.exists() ? d.data().centre || "" : ""; } catch { return ""; }
 }
 
+// ---------------------------------------------------------------- team chest numbers (one per Sakha, drawn by lot)
+export function watchTeamNos(ed, cb, err) { return onSnapshot(doc(db, edPath(ed, "teamNos"), "main"), d => cb(d.exists() ? d.data() : { nos: {} }), err); }
+export const saveTeamNos = (ed, nos) => setDoc(doc(db, edPath(ed, "teamNos"), "main"), { nos, by: myEmail, at: serverTimestamp() });
+
 // ---------------------------------------------------------------- Centre secretaries
 /** One Centre's form and its participants (what a Centre secretary may read). */
 export function watchOneCentre(ed, cid, cb, err) {
