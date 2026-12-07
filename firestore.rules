@@ -41,6 +41,12 @@ service cloud.firestore {
     function isStageCrew() { return isTabulator() || myRole() == 'stage'; }
     function isMember()    { return isStageCrew() || myRole() == 'viewer'; }
     function seesMarks()   { return isTabulator() || myRole() == 'viewer'; }
+    // A Centre secretary sees only their own Centre: its entries, its change requests and its published results
+    function isSecretary() { return myRole() == 'secretary'; }
+    function myCentre() {
+      return exists(userDoc()) && ('centre' in get(userDoc()).data) ? get(userDoc()).data.centre : '';
+    }
+    function mySecretaryOf(cid) { return isSecretary() && myCentre() != '' && myCentre() == cid; }
     // Stage managers can be limited to some stages (Team & roles); none listed = every stage
     function myStages() {
       return exists(userDoc()) && ('stages' in get(userDoc()).data) ? get(userDoc()).data.stages : [];
@@ -67,15 +73,16 @@ service cloud.firestore {
     match /users/{email} {
       allow read: if isAdmin() || (signedIn() && myEmail() == email);
       allow create, update: if isAdmin()
-        && request.resource.data.role in ['admin', 'chief', 'tabulator', 'stage', 'viewer']
+        && request.resource.data.role in ['admin', 'chief', 'tabulator', 'stage', 'viewer', 'secretary']
         && (!('stages' in request.resource.data) || (request.resource.data.stages is list && request.resource.data.stages.size() <= 40))
+        && (!('centre' in request.resource.data) || (request.resource.data.centre is string && request.resource.data.centre.size() <= 120))
         && email == email.lower();
       allow delete: if isAdmin();
     }
 
     // ---- one document per Kalamela year
     match /editions/{ed} {
-      allow read: if isMember();
+      allow read: if isMember() || isSecretary();   // a Centre secretary needs the year's rules and phase
       allow create: if isAdmin() && request.resource.data.phase == 'setup';
       allow update: if isAdmin()
         && request.resource.data.phase in ['setup', 'live', 'archived']
@@ -94,17 +101,35 @@ service cloud.firestore {
       // only admins can remove a whole Centre.
       // Personal details (dates of birth, phone numbers, photos) are visible only to the chief tabulator and admins
       match /centres/{id} {
-        allow read: if isChief();
+        allow read: if isChief() || mySecretaryOf(id);
         allow create, update: if isChief() && inSetup(ed);
         allow delete: if isAdmin() && inSetup(ed);
       }
       match /participants/{id} {
-        allow read: if isChief();
+        allow read: if isChief() || (isSecretary() && resource.data.centreId == myCentre() && myCentre() != '');
         allow write: if isChief() && inSetup(ed);
       }
       match /lists/{id} {
         allow read: if isMember();
         allow write: if isChief() && inSetup(ed);
+      }
+      // A Centre secretary's changes to their Centre's entries wait here for an admin to approve or reject.
+      // They can be sent only while the year is being set up, never once it is live.
+      match /requests/{cid} {
+        allow read: if isChief() || mySecretaryOf(cid);
+        allow create, update: if mySecretaryOf(cid) && inSetup(ed)
+          && request.resource.data.keys().hasOnly(['centreId', 'centre', 'status', 'proposal', 'note', 'by', 'name', 'at'])
+          && request.resource.data.status == 'pending' && request.resource.data.centreId == cid
+          && request.resource.data.by == myEmail() && request.resource.data.note.size() <= 1000;
+        allow update: if isAdmin() && resource.data.status == 'pending'
+          && request.resource.data.status in ['approved', 'rejected']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reply', 'decidedBy', 'decidedAt']);
+        allow delete: if isAdmin() || (mySecretaryOf(cid) && resource.data.status == 'pending' && inSetup(ed));
+      }
+      // Results published for Centre secretaries: each sees only their own Centre's document
+      match /centreResults/{cid} {
+        allow read: if isChief() || mySecretaryOf(cid);
+        allow write: if isAdmin();
       }
 
       // Fees received from each Centre (recorded until the year is archived)

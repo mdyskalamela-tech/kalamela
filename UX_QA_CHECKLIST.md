@@ -31,6 +31,7 @@ Use a staging copy and test with real test accounts for each role. Do not use th
 - [ ] Edit entries → Tidy up: merge a duplicate pair (entries move, chest number of the kept record stays); Not the same person hides a pair; give a short Sakha name its full name (and press a suggestion); clean name capitals and WhatsApp numbers; save; rebuild lists show the tidied names.
 - [ ] Team & roles: tick Stage 2 for a stage manager; on their phone the Stage screen offers only Stage 2, and changes the moment the admin ticks another stage.
 - [ ] Centre forms: each Centre's Due equals its form's registration total + food total; clicking it shows the working; record a payment and check the Balance.
+- [ ] Centre secretary: sees only their Centre; sends a correction with a note; it shows as waiting; admin reviews the differences, rejects with a reason (secretary sees it), then approves the next one; chest numbers stay; once Live nothing can be sent; after publishing, the secretary sees only their Centre's announced results.
 - [ ] Tie → committee decides 1st/2nd → tabulator corrects a tied entry's marks: places follow the new marks, and Results & ties shows the old decision as no longer used.
 - [ ] Edit by event: each event and group shows every Centre's entries; ‹ › step through events; changes in several events are kept until Save.
 - [ ] Edit by event: add an existing person and a + New person; change a place; edit a team's members; save; only those Centres change; build gives the new person a chest number.

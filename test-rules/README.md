@@ -1,6 +1,6 @@
 # Kalamela database rules test
 
-Checks about 130 "who may read and change what" cases against `firestore.rules`, using Google's Firebase emulator on your laptop. **No real data is touched**: the emulator is a temporary database that exists only while the test runs.
+Checks about 170 "who may read and change what" cases against `firestore.rules`, using Google's Firebase emulator on your laptop. **No real data is touched**: the emulator is a temporary database that exists only while the test runs.
 
 ## Once
 1. Install **Node.js 20 or newer** (nodejs.org) and **Java 17 or newer** (adoptium.net, "Temurin").

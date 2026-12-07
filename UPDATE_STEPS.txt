@@ -1,31 +1,28 @@
-Kalamela website – update of 6 Dec 2026
-  • Edit entries on the website: by Centre, and by event
-  • Edit entries → Tidy up (per Centre): merge duplicate people, correct Sakha (parish) names incl. short names, clean names and WhatsApp numbers
-  • Team & roles: choose which stages each stage manager can see and run
-  • Centre forms: Due now includes food, shows the working, the balance, and flags a difference from the form's own total
-  • Fix: a committee tie decision no longer overrides marks corrected afterwards
-  • Upload no longer reports missing gender (gender is added by hand on the website)
-  • Fix: photos given to the wrong person / reported missing; same photo next to two names is reported
+Kalamela website – update of 7 Dec 2026 (includes everything from 6 Dec)
+  • NEW: Centre secretary role – sees only their own Centre; corrections need an admin's approval;
+         no changes once the year is Live; sees their Centre's results after you publish them
+  • Edit entries per Centre, with Tidy up (duplicates, Sakha names, clean details); Edit by event
+  • Team & roles: stage managers limited to chosen stages; Centre secretaries tied to their Centre
+  • Fees with food, working and balance; tie decisions follow corrected marks; photo matching fixes
 
-Files (upload to GitHub keeping the same folders – this package replaces the earlier ones today):
+Files (upload to GitHub keeping the same folders – this package replaces the 6 Dec one):
   firestore.rules
-  js/entries.js (new), js/admin.js, js/app.js, js/compute.js, js/db.js, js/importer.js, js/stage.js
+  js/secretary.js (new), js/entries.js, js/admin.js, js/app.js, js/compute.js, js/db.js,
+  js/importer.js, js/stage.js, js/util.js
   css/app.css
   ADMIN_GUIDE.md, README.md, UX_QA_CHECKLIST.md
 
 Order:
 1. Firebase console → Firestore Database → Rules: paste THIS firestore.rules and press Publish.
-   Do this before uploading the code: with the old rules, saving a tie decision is refused,
-   and stage managers are not limited to their stages.
+   Do this before uploading the code: without it Centre secretaries can't sign in to their Centre,
+   tie decisions can't be saved, and stage managers aren't limited to their stages.
 2. Upload the files to github.com/nelsonsvarghese-ctrl/kalamela, then sync the Diocese fork
    (mdyskalamela-tech/kalamela → Sync fork → Update branch).
 3. Wait a minute, open the site, press Ctrl+Shift+R (hard refresh) on every laptop/phone in use.
-4. Upload the Centre forms again (Centre forms → Upload → Save each) so photos are matched again
-   and each form's own fee totals are read for comparison.
-5. Then, for each Centre: Edit entries → Tidy up: merge duplicates, correct Sakha names, clean details, Save.
+4. If not done yet: upload the Centre forms again, then for each Centre: Edit entries → Tidy up → Save.
+5. Settings → Team & roles: add each Centre secretary (role "Centre secretary") and choose their Centre;
+   tick each stage manager's stage(s).
 6. Rebuild event lists. Chest numbers already given stay.
 7. Optional: run test-rules on a laptop (npm install, npm test) – expect 0 failed.
 
-Uploading a Centre's form again after step 5 brings back its old spellings and duplicates, so tidy after the last upload.
-
-After updating: Settings → Team & roles → tick each stage manager's stage(s) in the Stages column.
+After the Kalamela: Results & ties → Results for Centre secretaries → Publish.

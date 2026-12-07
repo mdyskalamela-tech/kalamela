@@ -2,14 +2,14 @@
 // Run:  npm install   then   npm test
 import { readFileSync } from "node:fs";
 import { initializeTestEnvironment, assertSucceeds, assertFails } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, serverTimestamp } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, serverTimestamp, query, where } from "firebase/firestore";
 
 const OWNER = "mdys.kalamela@gmail.com", ED = "2026-27", LIVE = "live-yr", ARCH = "old-yr";
 const env = await initializeTestEnvironment({ projectId: "kalamela-rules-test",
   firestore: { rules: readFileSync(new URL("../firestore.rules", import.meta.url), "utf8"), host: "127.0.0.1", port: 8085 } });
 
-const people = { admin: "admin@x.in", chief: "chief@x.in", tab: "tab@x.in", tab2: "tab2@x.in", stage: "stage@x.in", stage2: "stage2@x.in", viewer: "viewer@x.in", norole: "nobody@x.in" };
-const role = { admin: "admin", chief: "chief", tab: "tabulator", tab2: "tabulator", stage: "stage", stage2: "stage", viewer: "viewer" };
+const people = { admin: "admin@x.in", chief: "chief@x.in", tab: "tab@x.in", tab2: "tab2@x.in", stage: "stage@x.in", stage2: "stage2@x.in", sec: "sec@x.in", viewer: "viewer@x.in", norole: "nobody@x.in" };
+const role = { admin: "admin", chief: "chief", tab: "tabulator", tab2: "tabulator", stage: "stage", stage2: "stage", sec: "secretary", viewer: "viewer" };
 const as = who => who === "anon" ? env.unauthenticatedContext().firestore()
   : who === "unverified" ? env.authenticatedContext("u-unv", { email: people.admin, email_verified: false }).firestore()
   : who === "owner" ? env.authenticatedContext("u-owner", { email: OWNER, email_verified: true }).firestore()
@@ -19,13 +19,15 @@ async function seed() {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async c => {
     const db = c.firestore();
-    for (const [k, r] of Object.entries(role)) await setDoc(doc(db, "users", people[k]), { role: r, ...(k === "stage2" ? { stages: ["s1"] } : {}) });
+    for (const [k, r] of Object.entries(role)) await setDoc(doc(db, "users", people[k]), { role: r, ...(k === "stage2" ? { stages: ["s1"] } : {}), ...(k === "sec" ? { centre: "kalyan" } : {}) });
     await setDoc(doc(db, "editions", ED), { name: "2026-27", phase: "setup", config: { a: 1 } });
     await setDoc(doc(db, "editions", LIVE), { name: "live", phase: "live", config: { a: 1 } });
     await setDoc(doc(db, "editions", ARCH), { name: "old", phase: "archived", config: { a: 1 } });
     for (const ed of [ED, LIVE, ARCH]) {
       await setDoc(doc(db, "editions", ed, "centres", "kalyan"), { name: "Kalyan", phone: "999" });
-      await setDoc(doc(db, "editions", ed, "participants", "p1"), { name: "A", dob: "2010-01-01" });
+      await setDoc(doc(db, "editions", ed, "participants", "p1"), { name: "A", dob: "2010-01-01", centreId: "kalyan" });
+      await setDoc(doc(db, "editions", ed, "centres", "goa"), { name: "Goa" });
+      await setDoc(doc(db, "editions", ed, "participants", "p9"), { name: "Z", dob: "2010-01-01", centreId: "goa" });
       await setDoc(doc(db, "editions", ed, "lists", "ev01-g1"), { ev: "Solo" });
       await setDoc(doc(db, "editions", ed, "marks", "ev01-g1__1001"), { att: "Present", j1: [5], j2: [5], ver: false, by: people.tab, rev: 1, enteredBy: people.tab });
       await setDoc(doc(db, "editions", ed, "audit", "a1"), { kind: "x", by: people.tab });
@@ -183,6 +185,36 @@ await t("tabulator runs any stage", true, () => setDoc(doc(as("tab"), "editions"
 await t("admin gives a stage manager stages", true, () => setDoc(doc(as("admin"), "users", "new@x.in"), { role: "stage", name: "N", stages: ["s1", "s2"] }));
 await t("stages that are not a list", false, () => setDoc(doc(as("admin"), "users", "new@x.in"), { role: "stage", stages: "s1" }));
 await t("stage manager gives themselves stages", false, () => setDoc(doc(as("stage2"), "users", people.stage2), { role: "stage", stages: [] }));
+// Centre secretaries: only their own Centre; changes as requests (setup only) that an admin decides; published results
+const req = (by = people.sec, extra = {}) => ({ centreId: "kalyan", centre: "Kalyan", status: "pending", proposal: { people: [] }, note: "", by, name: "S", at: serverTimestamp(), ...extra });
+await t("secretary reads the year (rules, phase)", true, () => getDoc(doc(as("sec"), "editions", ED)));
+await t("secretary reads their Centre's form", true, () => getDoc(doc(as("sec"), "editions", ED, "centres", "kalyan")));
+await t("secretary reads another Centre's form", false, () => getDoc(doc(as("sec"), "editions", ED, "centres", "goa")));
+await t("secretary lists their Centre's participants", true, () => getDocs(query(collection(as("sec"), "editions", ED, "participants"), where("centreId", "==", "kalyan"))));
+await t("secretary lists all participants", false, () => getDocs(collection(as("sec"), "editions", ED, "participants")));
+await t("secretary reads another Centre's participant", false, () => getDoc(doc(as("sec"), "editions", ED, "participants", "p9")));
+await t("secretary writes their Centre's form directly", false, () => setDoc(doc(as("sec"), "editions", ED, "centres", "kalyan"), { name: "Kalyan", entries: [] }));
+await t("secretary writes a participant directly", false, () => setDoc(doc(as("sec"), "editions", ED, "participants", "p1"), { name: "B", centreId: "kalyan" }));
+await t("secretary reads marks", false, () => getDoc(doc(as("sec"), "editions", ED, "marks", "ev01-g1__1001")));
+await t("secretary reads event lists", false, () => getDoc(doc(as("sec"), "editions", ED, "lists", "ev01-g1")));
+await t("secretary sends changes for approval (setup)", true, () => setDoc(doc(as("sec"), "editions", ED, "requests", "kalyan"), req()));
+await t("secretary marks their own request approved", false, () => setDoc(doc(as("sec"), "editions", ED, "requests", "kalyan"), req(people.sec, { status: "approved" })));
+await t("secretary sends changes for another Centre", false, () => setDoc(doc(as("sec"), "editions", ED, "requests", "goa"), req(people.sec, { centreId: "goa" })));
+await t("secretary sends changes in someone else's name", false, () => setDoc(doc(as("sec"), "editions", ED, "requests", "kalyan"), req(people.admin)));
+await t("secretary sends changes once the year is live", false, () => setDoc(doc(as("sec"), "editions", LIVE, "requests", "kalyan"), req()));
+await t("chief reads a request", true, () => getDoc(doc(as("chief"), "editions", ED, "requests", "kalyan")));
+await t("chief approves a request", false, () => updateDoc(doc(as("chief"), "editions", ED, "requests", "kalyan"), { status: "approved", decidedBy: people.chief, decidedAt: serverTimestamp() }));
+await t("admin rejects a request with a reply", true, () => updateDoc(doc(as("admin"), "editions", ED, "requests", "kalyan"), { status: "rejected", reply: "Use the card spelling", decidedBy: people.admin, decidedAt: serverTimestamp() }));
+await t("admin changes the proposal while deciding", false, () => updateDoc(doc(as("admin"), "editions", ED, "requests", "kalyan"), { status: "approved", proposal: {} }));
+await t("secretary withdraws a decided request", false, () => deleteDoc(doc(as("sec"), "editions", ED, "requests", "kalyan")));
+await t("secretary sends again after a rejection", true, () => setDoc(doc(as("sec"), "editions", ED, "requests", "kalyan"), req()));
+await t("secretary withdraws a pending request", true, () => deleteDoc(doc(as("sec"), "editions", ED, "requests", "kalyan")));
+await t("admin publishes a Centre's results", true, () => setDoc(doc(as("admin"), "editions", ED, "centreResults", "kalyan"), { centre: "Kalyan", rows: [] }));
+await t("chief publishes a Centre's results", false, () => setDoc(doc(as("chief"), "editions", ED, "centreResults", "goa"), { centre: "Goa", rows: [] }));
+await t("secretary reads their Centre's results", true, () => getDoc(doc(as("sec"), "editions", ED, "centreResults", "kalyan")));
+await t("secretary reads another Centre's results", false, () => getDoc(doc(as("sec"), "editions", ED, "centreResults", "goa")));
+await t("admin adds a Centre secretary with a Centre", true, () => setDoc(doc(as("admin"), "users", "newsec@x.in"), { role: "secretary", name: "N", centre: "goa" }));
+await t("secretary changes their own Centre", false, () => setDoc(doc(as("sec"), "users", people.sec), { role: "secretary", centre: "goa" }));
 await t("viewer reads attendance", false, () => getDocs(collection(as("viewer"), "editions", ED, "att")));
 // ---------- certificate designs
 const certs = who => ({ templates: { d1: { name: "Design", src: "templates/x.pdf", pages: { "1st": 0 }, boxes: [] } }, assign: { default: "d1" }, by: people[who], at: serverTimestamp() });

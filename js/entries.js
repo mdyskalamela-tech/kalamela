@@ -4,7 +4,7 @@
 // chest numbers stay (also when a name or date of birth is corrected), photos stay unless replaced.
 // After saving, build the event lists again (Centre forms → step 3).
 
-import { $, $$, esc, toast, confirmBox, makeThumb, fmtDate } from "./util.js";
+import { $, $$, esc, toast, confirmBox, makeThumb, fmtDate, fmtTime } from "./util.js";
 import { eventDef, groupForDob } from "./compute.js";
 
 const PLACES = ["1st", "2nd"];
@@ -114,13 +114,80 @@ export function toImport(r, config, issues) {
 // One edit at a time, kept while moving between screens until saved or discarded:
 //   by Centre: { mode: "centre", cid, r, dirty, filter }   ·   by event: { mode: "event", rs: Map(cid → r), changed: Set(cid), key }
 let E = null;
-export const editingCentre = () => E && { mode: E.mode, cid: E.cid, ed: E.ed };
+export const editingCentre = () => E && { mode: E.mode, cid: E.cid, ed: E.ed, request: !!E.request };
 const leaveGuard = () => { window.onbeforeunload = () => (E && (E.dirty || E.changed?.size) ? "You have unsaved changes to Centres' entries." : undefined); };
-export function startEdit(cid, ctx) {
+/**
+ * Open one Centre in the editor. Options:
+ *  request: a Centre secretary's edit: saving sends the changes to the admins for approval instead of saving them;
+ *  proposal: start from changes sent earlier (a pending request) instead of what is saved;
+ *  approving: an admin adjusting a secretary's request before approving it (saving also approves the request).
+ */
+export function startEdit(cid, ctx, { request = false, proposal = null, approving = false } = {}) {
   const c = ctx.S.centres.get(cid); if (!c || !ctx.S.loaded.participants) return;
-  E = { mode: "centre", cid, ed: ctx.S.ed, r: fromSaved(cid, c, ctx.S.participants), stamp: fingerprint(ctx.S, cid), dirty: false, filter: "", seq: 0,
+  E = { mode: "centre", cid, ed: ctx.S.ed, r: proposal ? fromProposal(proposal, ctx.S.participants) : fromSaved(cid, c, ctx.S.participants),
+        stamp: fingerprint(ctx.S, cid), dirty: false, filter: "", seq: 0, request, approving, note: "",
         notSame: new Set(), notSameSakha: new Set(), tidyOpen: null };
   leaveGuard();
+}
+/** Changes sent for approval → the editor's shape. Photos and chest numbers come from the saved participants. */
+export function fromProposal(pr, participants) {
+  const people = (pr.people || []).map(p => { const old = p.oldPid ? participants.get(p.oldPid) : null;
+    return { key: p.key, oldPid: p.oldPid || "", name: p.name || "", gender: p.gender || "", dob: p.dob || "", sakha: p.sakha || "", membership: p.membership || "",
+      phone: p.phone || "", photoUrl: (old && old.photo) || "", photo: p.photo && p.photo.url ? { url: p.photo.url } : null, chest: (old && old.chest) || "" }; });
+  return { centre: { ...(pr.centre || {}), sakhas: [...((pr.centre && pr.centre.sakhas) || [])] }, people,
+    entries: (pr.entries || []).map(e => ({ event: e.event, group: e.group || "", pos: e.pos, pkey: e.pkey })),
+    teams: (pr.teams || []).map(t => ({ event: t.event, pos: t.pos, sakha: t.sakha || "", notes: t.notes || "", members: (t.members || []).map(m => ({ pkey: m.pkey, role: m.role })) })) };
+}
+/** The editor's Centre → changes to send for approval (no picture bytes: a new photo travels as its small thumbnail). */
+export function toProposal(r, config) {
+  const imp = toImport(r, config, checkCentre(r, config));
+  imp.people = imp.people.map(p => ({ ...p, photo: p.photo && p.photo.url ? { url: p.photo.url } : null }));
+  return imp;
+}
+/** What a request changes, compared with what is saved: lines of text, grouped. */
+export function diffCentre(cur, prop, config) {
+  const out = { centre: [], people: [], entries: [], teams: [] };
+  const pn = (r, k) => norm(r.people.find(p => p.key === k)?.name) || "(nobody)";
+  const fields = [["sakhaCount", "Number of Shakhas"], ["president", "President"], ["secretary", "Secretary"], ["phone", "Contact"]];
+  for (const [f, l] of fields) if (String(cur.centre[f] ?? "") !== String(prop.centre[f] ?? "")) out.centre.push(`${l}: ${cur.centre[f] ?? "—"} → ${prop.centre[f] ?? "—"}`);
+  if (JSON.stringify(cur.centre.food || {}) !== JSON.stringify(prop.centre.food || {})) out.centre.push(`Food: ${cur.centre.food?.total ?? 0} (dinner ${cur.centre.food?.dinner ?? 0}) → ${prop.centre.food?.total ?? 0} (dinner ${prop.centre.food?.dinner ?? 0})`);
+  const addS = (prop.centre.sakhas || []).filter(x => !(cur.centre.sakhas || []).includes(x)), remS = (cur.centre.sakhas || []).filter(x => !(prop.centre.sakhas || []).includes(x));
+  if (addS.length) out.centre.push(`Sakha list: added ${addS.join(", ")}`); if (remS.length) out.centre.push(`Sakha list: removed ${remS.join(", ")}`);
+  const PF = [["name", "name"], ["gender", "gender"], ["dob", "date of birth"], ["sakha", "Sakha"], ["membership", "membership no."], ["phone", "WhatsApp"]];
+  for (const p of prop.people) {
+    const o = cur.people.find(x => x.key === p.key || (p.oldPid && x.key === p.oldPid));
+    if (!o) { out.people.push(`Added: ${p.name}${p.dob ? ` (${fmtDate(p.dob)})` : ""}${p.sakha ? `, ${p.sakha}` : ""}`); continue; }
+    const ch = PF.filter(([f]) => String(o[f] ?? "") !== String(p[f] ?? "")).map(([f, l]) => `${l} ${f === "dob" && o[f] ? fmtDate(o[f]) : o[f] || "—"} → ${f === "dob" && p[f] ? fmtDate(p[f]) : p[f] || "—"}`);
+    if (p.photo && p.photo.url) ch.push("new photo");
+    if (ch.length) out.people.push(`${o.name}${o.chest ? ` (${o.chest})` : ""}: ${ch.join("; ")}`);
+  }
+  for (const o of cur.people) if (!prop.people.some(p => p.key === o.key || p.oldPid === o.key)) out.people.push(`Removed: ${o.name}${o.chest ? ` (chest ${o.chest})` : ""}`);
+  const idOf = (r, k) => { const p = r.people.find(x => x.key === k); return p ? (p.oldPid || p.key) : k; };
+  const ek = (r, e) => `${e.event}|${e.pos}|${idOf(r, e.pkey)}`;
+  const curE = new Set(cur.entries.map(e => ek(cur, e))), propE = new Set(prop.entries.map(e => ek(prop, e)));
+  for (const e of prop.entries) if (!curE.has(ek(prop, e))) out.entries.push(`Added: ${e.event} (${e.pos}) – ${pn(prop, e.pkey)}`);
+  for (const e of cur.entries) if (!propE.has(ek(cur, e))) out.entries.push(`Removed: ${e.event} (${e.pos}) – ${pn(cur, e.pkey)}`);
+  const tk = t => `${t.event}|${t.pos}`, mem = (r, t) => t.members.map(m => `${pn(r, m.pkey)}${m.role === "Substitute" ? " (sub)" : ""}`);
+  for (const t of prop.teams) {
+    const o = cur.teams.find(x => tk(x) === tk(t));
+    if (!o) { out.teams.push(`Added: ${t.event} (${t.pos}, ${t.sakha || "no Sakha"}) – ${mem(prop, t).join(", ") || "no members"}`); continue; }
+    const a = mem(prop, t).filter(x => !mem(cur, o).includes(x)), d = mem(cur, o).filter(x => !mem(prop, t).includes(x)), ch = [];
+    if (o.sakha !== t.sakha) ch.push(`Sakha ${o.sakha || "—"} → ${t.sakha || "—"}`);
+    if (norm(o.notes) !== norm(t.notes)) ch.push(`song/notes changed`);
+    if (a.length) ch.push(`added ${a.join(", ")}`); if (d.length) ch.push(`removed ${d.join(", ")}`);
+    if (ch.length) out.teams.push(`${t.event} (${t.pos}): ${ch.join("; ")}`);
+  }
+  for (const o of cur.teams) if (!prop.teams.some(t => tk(t) === tk(o))) out.teams.push(`Removed: ${o.event} (${o.pos}, ${o.sakha || "no Sakha"})`);
+  return out;
+}
+/** An admin approves a Centre secretary's changes: saved exactly like an upload of that Centre (chest numbers and photos kept). */
+export async function approveRequest(ctx, cid, proposal) {
+  const { S, D } = ctx;
+  const { cid: cid2, centreDoc, participants } = await ctx.centreDocs({ ...proposal, centre: { ...proposal.centre, editedOnSite: true } }, S.participants, makeThumb);
+  if (cid2 !== cid) throw new Error("The Centre's name in the request doesn't match; reject it and ask the secretary to send it again.");
+  await D.importCentre(S.ed, cid, centreDoc, participants);
+  await D.decideRequest(S.ed, cid, "approved", "");
+  D.logAdmin(S.ed, "edit-centre", `${proposal.centre.name}: Centre secretary's changes approved (${proposal.people.length} people, ${proposal.entries.length} entries, ${proposal.teams.length} teams)`);
 }
 export function stopEdit() { E = null; window.onbeforeunload = null; }
 
@@ -170,11 +237,12 @@ export function vEditCentre(view, ctx, done) {
   const TM = tidyPanelHtml(r, E, { config, dis });   // duplicates, Sakha (parish) names and cleaning details, for this Centre
 
   view.innerHTML = `<div class="view ce-view">
-    <div class="vhead"><div><h2>Edit entries · ${esc(r.centre.name)}</h2>
-      <p>Correct people, individual entries and teams. Saving works like uploading this Centre's form again: chest numbers and photos stay. Then build the event lists again (step 3 on Centre forms).</p></div>
-      <div class="actions"><button class="btn" id="ceBack">← Centre forms</button><span class="small warn-text" id="ceDirty" ${E.dirty ? "" : "hidden"}>Unsaved changes</span>
-        <button class="btn primary" id="ceSave" ${ro ? "disabled" : ""}>Save changes</button></div></div>
-    ${ro ? `<div class="banner info">This year is not being set up, so entries are read-only. Switch the year back to Setting up under Years to change them.</div>` : ""}
+    <div class="vhead"><div><h2>${E.request ? "My Centre's entries" : E.approving ? "Check and approve" : "Edit entries"} · ${esc(r.centre.name)}</h2>
+      <p>${E.request ? "Check your Centre's participants, individual entries and teams. Correct anything that is wrong and press <b>Send for approval</b>: the admins check your changes before they are used. Nothing changes for the Kalamela until they approve." : E.approving ? "This is the Centre secretary's request. Adjust it if needed; saving approves it and saves it like an upload of this Centre (chest numbers and photos stay). Then build the event lists again." : "Correct people, individual entries and teams. Saving works like uploading this Centre's form again: chest numbers and photos stay. Then build the event lists again (step 3 on Centre forms)."}</p></div>
+      <div class="actions"><button class="btn" id="ceBack">← ${E.request ? "My Centre" : "Centre forms"}</button><span class="small warn-text" id="ceDirty" ${E.dirty ? "" : "hidden"}>Unsaved changes</span>
+        <button class="btn primary" id="ceSave" ${ro ? "disabled" : ""}>${E.request ? "Send for approval" : E.approving ? "Approve and save" : "Save changes"}</button></div></div>
+    ${ro ? `<div class="banner info">${E.request ? "The Kalamela is live (or over), so entries can no longer be changed." : "This year is not being set up, so entries are read-only. Switch the year back to Setting up under Years to change them."}</div>` : ""}
+    ${E.request && !ro ? `<label class="lbl col card">Note for the admins (optional)<textarea class="in" id="ceNote" rows="2" maxlength="1000" placeholder="e.g. Corrected two dates of birth; Riya replaces Anna in Group Song">${esc(E.note || "")}</textarea></label>` : ""}
     <div id="ceIssues" aria-live="polite"></div>
     <details class="card ce-tidy" id="ceTidy" ${(E.tidyOpen ?? (TM.n.dups + TM.n.sak + TM.n.clean > 0)) ? "open" : ""}>
       <summary><h3>Tidy up: duplicates, Sakha names, clean details</h3>
@@ -318,18 +386,32 @@ export function vEditCentre(view, ctx, done) {
   $("#ceSave").onclick = async () => {
     const iss = showIssues(), block = iss.filter(x => x.block);
     if (block.length) { $("#ceIssues details")?.setAttribute("open", ""); $("#ceIssues").scrollIntoView({ block: "start" }); return toast(`Fix ${block.length} problem${block.length === 1 ? "" : "s"} marked in red first.`, "bad"); }
-    const btn = $("#ceSave"); btn.disabled = true; btn.textContent = "Saving…";
+    const btn = $("#ceSave"); btn.disabled = true; btn.textContent = E.request ? "Sending…" : "Saving…";
+    if (E.request) {   // a Centre secretary: the changes wait for an admin
+      try {
+        await D.sendRequest(S.ed, E.cid, r.centre.name, toProposal(r, config), E.note);
+        const name = r.centre.name; E = null; window.onbeforeunload = null;
+        done(`<div class="banner ok"><b>Sent for approval.</b> The admins will check your changes to ${esc(name)}. You'll see their answer here.</div>`);
+        toast("Sent for approval", "ok");
+      } catch (e) {
+        console.warn(e); btn.disabled = false; btn.textContent = "Send for approval";
+        toast(e && e.code === "permission-denied" ? "Not allowed: changes can be sent only before the Kalamela goes live." : (e && e.message) || "Couldn't send. Try again.", "bad");
+      }
+      return;
+    }
     try {
       const { imp } = await saveOne(ctx, E.cid, r, E.stamp, config);
+      if (E.approving) await D.decideRequest(S.ed, E.cid, "approved", "Approved with changes by the admin");
       D.logAdmin(S.ed, "edit-centre", `${r.centre.name} edited on the website: ${imp.people.length} people, ${imp.entries.length} entries, ${imp.teams.length} teams`);
       const name = r.centre.name; E = null; window.onbeforeunload = null;
       done(`<div class="banner ok"><b>${esc(name)} saved.</b> Build the event lists again (below) so the lists, chest numbers and admit cards include the changes.</div>`);
       toast(`${name} saved`, "ok");
     } catch (e) {
-      console.warn(e); btn.disabled = false; btn.textContent = "Save changes";
+      console.warn(e); btn.disabled = false; btn.textContent = E.approving ? "Approve and save" : "Save changes";
       toast(saveError(e), "bad");
     }
   };
+  if ($("#ceNote")) $("#ceNote").oninput = e => { E.note = e.target.value; };
   // ---------------- tidy this Centre (the same tools as Centre forms → Tidy names & duplicates)
   $("#ceTidy").ontoggle = () => { E.tidyOpen = $("#ceTidy").open; };
   wireTidyPanel(view, r, E, TM, { touch: () => { E.dirty = true; }, redraw: msg => { E.tidyOpen = true; redraw(); if (msg) toast(msg); } });
@@ -807,5 +889,48 @@ function wireTidyPanel(view, r, st, T, { touch, redraw }) {
     }
     if (n) touch();
     redraw(n ? `${n} detail${n === 1 ? "" : "s"} cleaned – not saved yet` : "Nothing to change");
+  };
+}
+
+// ================================================================ a Centre secretary's request, reviewed by an admin
+export function startReview(cid, ctx) { E = { mode: "review", cid, ed: ctx.S.ed }; window.onbeforeunload = null; }
+export function vReviewRequest(view, ctx, done) {
+  const { S, cfg, phase, D, can } = ctx, config = cfg(), cid = E.cid, q = S.requests.get(cid), c = S.centres.get(cid);
+  const back = msg => { E = null; done(msg || ""); };
+  if (!q || !c) return back(`<div class="banner info">That request is no longer there (the secretary may have withdrawn it).</div>`);
+  if (!S.loaded.participants) { view.innerHTML = `<div class="panel empty"><b>Loading…</b></div>`; return; }
+  const cur = fromSaved(cid, c, S.participants), prop = fromProposal(q.proposal || {}, S.participants), d = diffCentre(cur, prop, config);
+  const iss = checkCentre(prop, config), block = iss.filter(x => x.block), pending = q.status === "pending", admin = can.admin(), setup = phase() === "setup";
+  const sec = (title, lines) => `<section class="card"><h3>${title} (${lines.length})</h3>${lines.length ? `<ul class="rq-list">${lines.map(l => `<li class="${/^Added/.test(l) ? "rq-add" : /^Removed/.test(l) ? "rq-rem" : ""}">${esc(l)}</li>`).join("")}</ul>` : '<p class="muted small">No changes.</p>'}</section>`;
+  const n = d.centre.length + d.people.length + d.entries.length + d.teams.length;
+  view.innerHTML = `<div class="view">
+    <div class="vhead"><div><h2>Changes requested · ${esc(c.name)}</h2>
+      <p>Sent by ${esc(q.name || q.by)} (${esc(q.by)})${q.at ? ` on ${esc(fmtTime(q.at))}` : ""}. Compared with the entries saved now. Approving saves them like an upload of this Centre (chest numbers and photos stay); then build the event lists again.</p></div>
+      <div class="actions"><button class="btn" id="rqBack">← Centre forms</button></div></div>
+    ${q.note ? `<div class="banner info"><b>Note from the secretary:</b> ${esc(q.note)}</div>` : ""}
+    ${!pending ? `<div class="banner ${q.status === "approved" ? "ok" : "bad"}">This request was ${esc(q.status)}${q.decidedBy ? ` by ${esc(q.decidedBy)}` : ""}${q.reply ? `: ${esc(q.reply)}` : ""}.</div>` : ""}
+    ${pending && !setup ? `<div class="banner warn">The year is no longer being set up, so this request can't be approved now. Reject it, or switch the year back to Setting up under Years.</div>` : ""}
+    ${block.length ? `<div class="banner bad"><b>${block.length} problem${block.length === 1 ? "" : "s"} must be fixed before approving</b> (use Edit before approving): ${esc(block.slice(0, 3).map(x => x.msg).join("; "))}${block.length > 3 ? "…" : ""}</div>` : ""}
+    ${n ? "" : '<div class="banner info">This request changes nothing compared with what is saved.</div>'}
+    ${sec("Centre details", d.centre)}${sec("Participants", d.people)}${sec("Individual entries", d.entries)}${sec("Teams", d.teams)}
+    ${iss.filter(x => !x.block).length ? `<details class="card"><summary>${iss.filter(x => !x.block).length} warning(s) in the requested entries</summary><div class="issues">${iss.filter(x => !x.block).map(x => `<div class="photo">${esc(x.sheet)}: ${esc(x.msg)}</div>`).join("")}</div></details>` : ""}
+    ${pending && admin ? `<section class="card rq-decide"><h3>Decision</h3>
+      <div class="actions"><button class="btn primary" id="rqApprove" ${setup && !block.length ? "" : "disabled"}>Approve and save</button>
+        <button class="btn" id="rqEdit" ${setup ? "" : "disabled"}>Edit before approving</button></div>
+      <label class="lbl col">Reason, if you reject (the secretary sees it)<textarea class="in" id="rqReason" rows="2" maxlength="500" placeholder="e.g. Anna can't replace Riya after the deadline"></textarea></label>
+      <div><button class="btn danger" id="rqReject">Reject</button></div></section>` : pending ? '<div class="banner info small">Only an admin can approve or reject requests.</div>' : ""}
+  </div>`;
+  $("#rqBack").onclick = () => back("");
+  if ($("#rqApprove")) $("#rqApprove").onclick = async () => {
+    const b = $("#rqApprove"); b.disabled = true; b.textContent = "Saving…";
+    try { await approveRequest(ctx, cid, q.proposal); back(`<div class="banner ok"><b>${esc(c.name)}: changes approved and saved.</b> Build the event lists again (below) so the lists, chest numbers and admit cards include them.</div>`); toast("Approved", "ok"); }
+    catch (e) { console.warn(e); b.disabled = false; b.textContent = "Approve and save"; toast(saveError(e), "bad"); }
+  };
+  if ($("#rqEdit")) $("#rqEdit").onclick = () => { startEdit(cid, ctx, { proposal: q.proposal, approving: true }); done(""); };
+  if ($("#rqReject")) $("#rqReject").onclick = async () => {
+    const why = $("#rqReason").value.trim();
+    if (!why) { $("#rqReason").focus(); return toast("Write the reason, so the secretary knows what to fix.", "bad"); }
+    try { await D.decideRequest(S.ed, cid, "rejected", why); back(`<div class="banner info">${esc(c.name)}: request rejected. The secretary sees your reason.</div>`); toast("Rejected"); }
+    catch (e) { console.warn(e); toast(saveError(e), "bad"); }
   };
 }

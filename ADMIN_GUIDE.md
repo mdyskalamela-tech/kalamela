@@ -84,6 +84,7 @@ Each person sees only the areas their role allows. Admins start in Entries while
 | **Tabulator** | Intake ticks, marks entry, verification |
 | **Stage manager** | Their stage's running order (Start / Mark completed) and Present / Absent for each entry. Cannot see marks or personal details. Under **Team & roles → Stages**, tick the stages each stage manager runs: they see and change only those (start / completed, Present / Absent); none ticked = every stage. Set up the stages under **Schedule** first. |
 | **Viewer** | Results and scoreboard only |
+| **Centre secretary** | Only their own Centre (choose it under Team & roles → Stages / Centre): checks its participants, entries and teams, and sends corrections, which an admin approves or rejects; nothing can be sent once the year is Live. Sees their Centre's results only after you publish them. Never sees marks, event lists or other Centres |
 
 People sign in with their own Google (Gmail) account. Add the exact Gmail address under **Team & roles**. Remove people after the Kalamela.
 
@@ -128,6 +129,11 @@ People sign in with their own Google (Gmail) account. Add the exact Gmail addres
   - After saving, the Centre shows **edited** and the build box says which Centres changed since the last build. **Build the event lists again** so the lists, chest numbers and admit cards include the changes, and reprint any admit card that changed.
   - A Centre corrected here and then **uploaded again** from Excel is replaced by the upload, so make later corrections in one place.
   - Uploading forms, removing a whole Centre and recording fees stay with admins.
+- **Centre secretaries**: add each Centre's secretary under **Team & roles** with the role **Centre secretary** and choose their Centre. They sign in and see **My Centre's entries**: their participants, events and teams, and the issues found in their form. To correct something they open the entries (the same editor, including Tidy up) and press **Send for approval**, with a note.
+  - Their changes wait under **Centre forms** ("N Centre secretaries have sent changes for approval", and **changes to approve** next to the Centre). Press **Review**: you see exactly what changes compared with what is saved (participants, individual entries, teams, Centre details) and the secretary's note.
+  - **Approve and save** saves the changes like an upload of that Centre (chest numbers and photos stay). **Edit before approving** opens the request in the editor so you can adjust it first; saving approves it. **Reject** needs a reason, which the secretary sees; they can correct and send again. Then build the event lists again.
+  - Requests can be sent only while the year is **Setting up**. Once it is **Live**, secretaries can only view their entries.
+  - **Results**: after the Kalamela, **Results & ties → Results for Centre secretaries → Publish**. Each secretary then sees only their own Centre's announced results (places, points, scores, Centre points and position, and any Kalaprathibha / Kalathilakam). Publish again after more results are announced; **Unpublish** hides them again.
 - **Fees**: the **Due** column is registration fees + food, worked out from what is saved: individual entries × Rs. 100, teams × Rs. 200, Shakhas × Rs. 750 (Shakha Vihitham) and food headcount × Rs. 260 (rates from **Rules**). Dinner is charged as intimated and is not included. Click an amount to see the working. **≠ form** means the Centre's own form shows a different total: usually because the Centre was edited on the website (entries removed or duplicates merged) or an entry couldn't be read (see Issues). If the Declaration has no number of Shakhas, the Sakha names used in the form are counted instead.
 - Record fees received in the **Paid** column; **Balance** shows what is still due.
 

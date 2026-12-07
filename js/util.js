@@ -38,7 +38,8 @@ export function fmtDate(iso) {
 }
 export function fmtTime(ts) {
   if (!ts) return "";
-  const d = ts.toDate ? ts.toDate() : new Date(ts);
+  const d = ts.toDate ? ts.toDate() : typeof ts === "object" && ts.seconds != null ? new Date(ts.seconds * 1000) : new Date(ts);
+  if (isNaN(d)) return "";
   return d.toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
@@ -138,7 +139,8 @@ const ICON_PATHS = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
 };
 /** An inline icon. Names come only from the list above, never from data. */
+const ICON_ALIAS = { mycentre: "centres", myresults: "board" };
 export function icon(name, cls = "ic") {
-  const p = ICON_PATHS[name]; if (!p) return "";
+  const p = ICON_PATHS[name] || ICON_PATHS[ICON_ALIAS[name]]; if (!p) return "";
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${p}</svg>`;
 }

@@ -3,11 +3,12 @@
 
 import * as D from "./db.js";
 import { computeAll, groupLabel, LETTERS } from "./compute.js";
-import { $, $$, esc, fmt, isNum, parseMark, toast, pill, placeClass, enqueue, downloadXlsx, icon } from "./util.js";
+import { $, $$, esc, fmt, isNum, parseMark, toast, pill, placeClass, enqueue, downloadXlsx, icon, fmtTime, confirmBox } from "./util.js";
 import { DEFAULT_CONFIG } from "./defaults.js";
 import { SITE_NAME, ORG_NAME } from "./config.js";
 import * as Admin from "./admin.js";
 import * as Stage from "./stage.js";
+import * as Sec from "./secretary.js";
 import { stageQueue, stageStatusOf } from "./stage.js";
 import { makeCertificatesPdf, effectiveSetup, designFor } from "./certificates.js";
 import * as CertDesign from "./certdesign.js";
@@ -18,6 +19,7 @@ export const S = {
   lists: new Map(), marks: new Map(), intake: new Map(), decisions: new Map(), locks: new Map(),
   plan: null, status: new Map(), att: new Map(),   // schedule, live stage progress, stage attendance
   myStages: [],   // the stages a stage manager may run (set under Team & roles; none = every stage)
+  myCentre: "", request: null, requests: new Map(), myResult: null, centreResults: new Map(),   // Centre secretaries: their Centre, its change request, its published results
   certSetup: null,   // certificate designs (null = the built-in Diocese design)
   centres: new Map(), participants: new Map(), payments: new Map(),
   loaded: {}, R: null, edUnsubs: [], peopleWatched: false,
@@ -44,6 +46,7 @@ export const gl = code => groupLabel(cfg(), code);
 // ---------------------------------------------------------------- screens
 const ALL = ["admin", "chief", "tabulator", "viewer"], TAB = ["admin", "chief", "tabulator"], CHIEF = ["admin", "chief"], ADM = ["admin"];
 const STG = ["admin", "chief", "tabulator", "stage"];   // stage managers see only their Stage screen
+const SEC = ["secretary"];   // Centre secretaries: their own Centre's entries and published results only
 // Screens are grouped into four areas that follow the year: entries before the day, tabulation on the day,
 // results after, settings any time. The sidebar shows Overview on top, then each area's screens under its heading.
 const AREAS = [
@@ -54,6 +57,8 @@ const AREAS = [
 ];
 const VIEWS = [
   { id: "centres", label: "Centre forms", area: "entries", roles: CHIEF, fn: v => Admin.vCentres(v, ctx) },
+  { id: "mycentre", label: "My Centre's entries", area: "entries", roles: SEC, fn: v => Sec.vMyCentre(v, ctx) },
+  { id: "myresults", label: "My Centre's results", area: "results", roles: SEC, fn: v => Sec.vMyResults(v, ctx) },
   { id: "people", label: "Participants & admit cards", area: "entries", roles: CHIEF, fn: v => Admin.vPeople(v, ctx) },
   { id: "lists", label: "Event lists", area: "entries", roles: TAB, fn: vLists },
   { id: "overview", label: "Overview", area: "tabulation", roles: ALL, fn: vOverview },
@@ -83,6 +88,7 @@ function viewId() {
 /** Where each person starts: admins prepare entries while the year is being set up; on the day everyone starts in tabulation. */
 function homeView() {
   if (S.role === "stage") return "stage";
+  if (S.role === "secretary") return "mycentre";
   if (can.admin() && phase() === "setup") return "centres";
   if (can.tab()) return "overview";
   return "board";
@@ -104,12 +110,14 @@ if (!D.configured) {
     if (!u) return showSignIn();
     S.role = await D.myRole();
     if (!S.role) return showNoAccess();
+    if (S.role === "secretary" && D.myCentre) S.myCentre = await D.myCentre();
     startEditions();
-    if (D.watchMyRole) D.watchMyRole((role, stages = []) => {
+    if (D.watchMyRole) D.watchMyRole((role, stages = [], centre = "") => {
       if (!S.user) return;
       const st = JSON.stringify(stages || []);
+      if (role === S.role && centre !== S.myCentre) { S.myCentre = centre; if (S.ed) selectEdition(S.ed); return; }   // a secretary moved to another Centre
       if (role === S.role) { if (st !== JSON.stringify(S.myStages || [])) { S.myStages = stages; renderAll(); } return; }
-      S.myStages = stages;
+      S.myStages = stages; S.myCentre = centre;
       const was = S.role; S.role = role;
       if (!role) { stopEdition(); return showNoAccess(); }
       if (was !== role) { if (S.ed) selectEdition(S.ed); else renderAll(); toast("Your role was changed by an admin."); }
@@ -130,7 +138,7 @@ function showNoAccess() {
   $("#so").onclick = () => D.signOutUser();
 }
 function whoBar() {
-  const roleName = { admin: "Admin", chief: "Chief tabulator", tabulator: "Tabulator", stage: "Stage manager", viewer: "Viewer" }[S.role] || "No access";
+  const roleName = { admin: "Admin", chief: "Chief tabulator", tabulator: "Tabulator", stage: "Stage manager", viewer: "Viewer", secretary: "Centre secretary" }[S.role] || "No access";
   const eds = [...S.editions].sort((a, b) => b.id.localeCompare(a.id));
   const initials = String(S.user.name || S.user.email || "?").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
   $("#who").innerHTML = `${eds.length ? `<span class="ed"><label for="edPick">Edition</label><select class="sel" id="edPick" aria-label="Kalamela year">${eds.map(e => `<option value="${esc(e.id)}" ${e.id === S.ed ? "selected" : ""}>${esc(e.name || e.id)}</option>`).join("")}</select>
@@ -176,19 +184,33 @@ function selectEdition(id) {
   stopEdition(); S.ed = id; store.set("ed", id);
   for (const m of [S.lists, S.marks, S.intake, S.decisions, S.locks, S.centres, S.participants, S.payments, S.status, S.att]) m.clear();
   S.plan = null; S.certSetup = null; draft.clear(); bases.clear(); kinds.clear(); S.loaded = {};
+  S.request = null; S.requests.clear(); S.myResult = null; S.centreResults.clear();
   const on = (name, map) => S.edUnsubs.push(D.watchCol(id, name, m => { map.clear(); for (const [k, v] of m) map.set(k, v); S.loaded[name] = true; renderAll(); }, permErr));
   S.edUnsubs.push(D.watchEdition(id, e => { S.edition = e; renderAll(); }, permErr));
+  if (S.role === "secretary") {   // only their own Centre: its form and participants, its change request, its published results
+    const cid = S.myCentre;
+    if (cid) {
+      S.edUnsubs.push(D.watchOneCentre(id, cid, (kind, v) => {
+        if (kind === "centre") { S.centres.clear(); if (v) S.centres.set(cid, v); S.loaded.centres = true; }
+        else { S.participants.clear(); for (const [k, x] of v) S.participants.set(k, x); S.loaded.participants = true; S.peopleWatched = true; }
+        renderAll();
+      }, permErr));
+      S.edUnsubs.push(D.watchRequest(id, cid, r => { S.request = r; S.loaded.request = true; renderAll(); }, permErr));
+      S.edUnsubs.push(D.watchCentreResult(id, cid, r => { S.myResult = r; S.loaded.myResult = true; renderAll(); }, permErr));
+    }
+    renderAll(); return;
+  }
   on("lists", S.lists);
   if (S.role !== "stage") { on("marks", S.marks); on("intake", S.intake); on("decisions", S.decisions); on("locks", S.locks); }   // stage managers don't see marks
   if (S.role !== "viewer") on("att", S.att);
   S.edUnsubs.push(D.watchPlan(id, p => { S.plan = p; renderAll(); }, permErr));
   S.edUnsubs.push(D.watchCertSetup(id, c => { S.certSetup = c; renderAll(); }, () => { S.certSetup = null; }));   // before the rules allow it, the built-in design is used
   S.edUnsubs.push(D.watchStageStatus(id, m => { S.status.clear(); for (const [k, v] of m) S.status.set(k, v); renderAll(); }, permErr));
-  if (can.chief()) { on("centres", S.centres); on("payments", S.payments); }
+  if (can.chief()) { on("centres", S.centres); on("payments", S.payments); on("requests", S.requests); on("centreResults", S.centreResults); }
   renderAll();
 }
 function watchPeople() {
-  if (S.peopleWatched || !S.ed) return; S.peopleWatched = true;
+  if (S.peopleWatched || !S.ed || S.role === "secretary") return; S.peopleWatched = true;
   S.edUnsubs.push(D.watchCol(S.ed, "participants", m => { S.participants.clear(); for (const [k, v] of m) S.participants.set(k, v); S.loaded.participants = true; renderAll(); }, permErr));
 }
 
@@ -290,6 +312,8 @@ function vOverview(view) {
     if (errs) attn.push(["alert", `${errs} event${errs === 1 ? "" : "s"} with marks missing or to correct`, "entry"]);
     if (ver) attn.push(["results", `${ver} event${ver === 1 ? "" : "s"} waiting for verification`, "entry"]);
     if (ties) attn.push(["people", `${ties} tie${ties === 1 ? "" : "s"} to be resolved by the committee`, "results"]);
+    const reqs = [...S.requests.values()].filter(q => q.status === "pending").length;
+    if (reqs && can.chief()) attn.push(["people", `${reqs} Centre secretar${reqs === 1 ? "y has" : "ies have"} sent changes to approve`, "centres"]);
     const stale = S.R.events.filter(e => e.stale.length).length;
     if (stale) attn.push(["alert", `${stale} event${stale === 1 ? "" : "s"} with a committee decision that no longer matches the marks`, "results"]);
     // events running behind: on the Kalamela day, still pending 15 minutes after their planned start
@@ -552,6 +576,29 @@ window.addEventListener("beforeunload", ev => { if (timers.size || draft.size) {
 
 // ================================================================ RESULTS & TIES
 const holder = rows => rows.length ? rows.map(r => `${esc(r.e.id)} · ${esc(r.e.name)}`).join(" / ") + ` <span class="muted small">(${esc(rows[0].e.centre)})</span>` : '<span class="muted">—</span>';
+/** Admins publish each Centre's own results for its Centre secretary (announced events only). */
+function secPublishCard() {
+  const pub = S.centreResults.size, ann = S.R.events.filter(e => e.lock).length, total = S.R.events.length;
+  const at = [...S.centreResults.values()].map(d => d.publishedAt).find(Boolean);
+  return `<section class="card" id="secPub"><h3>Results for Centre secretaries</h3>
+    <p class="small">${pub ? `Published${at ? ` ${esc(fmtTime(at))}` : ""} to ${pub} Centre${pub === 1 ? "" : "s"}. Each Centre secretary sees only their own Centre's results.` : "Not published. Centre secretaries see their own Centre's results only after you publish them."} ${ann} of ${total} events are announced; only announced events are included. Publish again after more results are announced.</p>
+    <div class="actions"><button class="btn primary" id="secPubGo" ${ann ? "" : "disabled"}>${pub ? "Publish again (update)" : "Publish to Centre secretaries"}</button>${pub ? '<button class="btn" id="secPubOff">Unpublish</button>' : ""}</div></section>`;
+}
+function wireSecPublish(view) {
+  const go = $("#secPubGo", view), off = $("#secPubOff", view);
+  if (go) go.onclick = async () => {
+    go.disabled = true; go.textContent = "Publishing…";
+    try {
+      const docs = Sec.centreResultDocs(S.R, S.centres, cfg());
+      await D.publishCentreResults(S.ed, docs, [...S.centreResults.keys()].filter(id => !docs.has(id)));
+      toast(`Published to ${docs.size} Centre${docs.size === 1 ? "" : "s"}`, "ok");
+    } catch (e) { handleWriteError(e); go.disabled = false; go.textContent = "Publish to Centre secretaries"; }
+  };
+  if (off) off.onclick = async () => {
+    if (!(await confirmBox($("#secPub", view), { title: "Unpublish the results for Centre secretaries?", body: "They will no longer see their Centre's results until you publish again.", confirmLabel: "Unpublish", danger: true }))) return;
+    D.publishCentreResults(S.ed, new Map(), [...S.centreResults.keys()]).then(() => toast("Unpublished")).catch(handleWriteError);
+  };
+}
 function vResults(view) {
   if (!S.R.events.length) return noData(view);
   const tieEvents = S.R.events.filter(e => e.rows.some(r => r.tie));
@@ -573,6 +620,7 @@ function vResults(view) {
       ${staleEvents.map(e => `<div class="small">${esc(e.ev)} · ${esc(gl(e.grp))}: ${e.stale.map(r => `${esc(r.e.id)} ${esc(r.e.name)} – decided ${esc(r.stale.pos)}${r.stale.score != null ? ` at ${fmt(r.stale.score)}` : ""}, now ${r.final == null ? "no final score" : fmt(r.final)}${r.pos ? ` → ${esc(r.pos)}` : ""}`).join("; ")}
         ${decideAll && !e.lock ? ` <button class="btn" data-clearstale="${esc(e.key)}" style="padding:2px 8px">Clear old decisions</button>` : ""}</div>`).join("")}</div>` : ""}
     ${tieEvents.length ? `<div style="display:grid;gap:10px">${!can.chief() ? '<div class="banner info small">Only the chief tabulator or an admin can record committee decisions.</div>' : ""}${ties}</div>` : '<div class="banner ok">No ties affecting 1st, 2nd or 3rd so far.</div>'}
+    ${can.admin() ? secPublishCard() : ""}
     <div class="panel scroll"><table><thead><tr><th>Event</th><th>Group</th><th>Status</th><th>1st</th><th>2nd</th><th>3rd</th></tr></thead><tbody>
       ${S.R.events.map(e => `<tr><td>${esc(e.ev)}</td><td class="muted">${esc(gl(e.grp))}</td><td>${pill(e.status)}${lockChip(e)}</td>${["1st", "2nd", "3rd"].map(p => `<td>${holder(e.places[p])}</td>`).join("")}</tr>`).join("")}
     </tbody></table></div></div>`;
@@ -594,6 +642,7 @@ function vResults(view) {
     renderAll(); toast("Old decisions cleared");
   });
   $("#dlRes").onclick = () => downloadXlsx(`Kalamela_${S.ed}_Results.xlsx`, [resultsSheet()]);
+  wireSecPublish(view);
 }
 export function resultsSheet() {
   const rows = [["Event", "Group", "Status", "Place", "Chest / Team", "Name", "Sakha", "Centre", "Final score"]];

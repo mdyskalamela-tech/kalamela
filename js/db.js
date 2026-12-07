@@ -65,8 +65,41 @@ export function watchCol(ed, name, cb, err) {
 export function watchMyRole(cb) {
   if (!myEmail || myEmail === ownerEmail()) return () => {};
   // also the stages a stage manager may run (none = every stage)
-  return onSnapshot(doc(db, "users", myEmail), d => cb(d.exists() ? d.data().role || "" : "", d.exists() && Array.isArray(d.data().stages) ? d.data().stages : []), () => cb("", []));
+  // also the stages a stage manager may run (none = every stage) and a Centre secretary's Centre
+  return onSnapshot(doc(db, "users", myEmail), d => cb(d.exists() ? d.data().role || "" : "", d.exists() && Array.isArray(d.data().stages) ? d.data().stages : [], d.exists() ? d.data().centre || "" : ""), () => cb("", [], ""));
 }
+/** The Centre a Centre secretary looks after ("" for everyone else). */
+export async function myCentre() {
+  if (!myEmail || myEmail === ownerEmail()) return "";
+  try { const d = await getDoc(doc(db, "users", myEmail)); return d.exists() ? d.data().centre || "" : ""; } catch { return ""; }
+}
+
+// ---------------------------------------------------------------- Centre secretaries
+/** One Centre's form and its participants (what a Centre secretary may read). */
+export function watchOneCentre(ed, cid, cb, err) {
+  const un1 = onSnapshot(doc(db, edPath(ed, "centres"), cid), d => cb("centre", d.exists() ? d.data() : null), err);
+  const un2 = onSnapshot(query(collection(db, edPath(ed, "participants")), where("centreId", "==", cid)), s => { const m = new Map(); for (const d of s.docs) m.set(d.id, d.data()); cb("participants", m); }, err);
+  return () => { un1(); un2(); };
+}
+/** Changes a Centre secretary sends for the admins to approve: one request per Centre, replaced when sent again. */
+export const sendRequest = (ed, cid, centreName, proposal, note) => setDoc(doc(db, edPath(ed, "requests"), cid),
+  { centreId: cid, centre: centreName, status: "pending", proposal, note: String(note || "").slice(0, 1000), by: myEmail, name: myName, at: serverTimestamp() });
+export const withdrawRequest = (ed, cid) => deleteDoc(doc(db, edPath(ed, "requests"), cid));
+export function watchRequest(ed, cid, cb, err) { return onSnapshot(doc(db, edPath(ed, "requests"), cid), d => cb(d.exists() ? d.data() : null), err); }
+/** An admin's decision on a request: "approved" or "rejected", with an optional reply to the secretary. */
+export async function decideRequest(ed, cid, status, reply) {
+  const b = writeBatch(db);
+  b.update(doc(db, edPath(ed, "requests"), cid), { status, reply: String(reply || "").slice(0, 500), decidedBy: myEmail, decidedAt: serverTimestamp() });
+  b.set(doc(collection(db, edPath(ed, "audit"))), { kind: "request", eid: cid, detail: `Centre secretary's changes ${status}${reply ? ": " + String(reply).slice(0, 200) : ""}`, by: myEmail, at: serverTimestamp() });
+  await b.commit();
+}
+/** Results for Centre secretaries: one document per Centre with its own results only. `docs`: Map cid → data. */
+export async function publishCentreResults(ed, docs, removeIds = []) {
+  const ops = [...docs].map(([cid, data]) => ({ ref: doc(db, edPath(ed, "centreResults"), cid), data: { ...data, publishedBy: myEmail, publishedAt: serverTimestamp() } }));
+  for (const cid of removeIds) ops.push({ del: true, ref: doc(db, edPath(ed, "centreResults"), cid) });
+  await commitInChunks(ops, 400);
+}
+export function watchCentreResult(ed, cid, cb, err) { return onSnapshot(doc(db, edPath(ed, "centreResults"), cid), d => cb(d.exists() ? d.data() : null), err); }
 export function watchUsers(cb, err) {
   return onSnapshot(collection(db, "users"), s => cb(s.docs.map(d => ({ email: d.id, ...d.data() }))), err);
 }

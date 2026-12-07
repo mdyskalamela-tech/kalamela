@@ -29,6 +29,7 @@ For setup and yearly use, read **ADMIN_GUIDE.md** first. This section is for who
 | `js/admin.js` | Centre forms, participants and admit cards, rules editor, years, team & roles, backup & audit |
 | `js/stage.js` | Schedule screen (stages/rooms, running order, planned times), Stage screen for stage managers, and the data published for participants |
 | `js/entries.js` | Centre forms → Edit entries (one Centre, with Tidy up: merging duplicate people, correcting Sakha names, cleaning names and WhatsApp numbers) and Edit by event (every Centre, one event at a time). Loads saved Centres into an editor, checks them with the upload's rules, and saves them the same way as an upload (chest numbers and photos kept) |
+| `js/secretary.js` | Centre secretaries: My Centre's entries (changes sent for approval) and My Centre's results (published by an admin) |
 | `js/importer.js` | Reads a Centre's Excel form: the Centre registration form (sheets "Individuals Group I/II", one sheet per team, "Declaration") or the website's own entry form; checks it against the rules; extracts photos |
 | `js/autoplan.js` | Auto-plan: builds a schedule from the event lists (no participant clashes; First → Middle → Last on every stage; lunch; buffers). Pure functions, no screen or database |
 | `me.html`, `js/me.js` | "My Kalamela": public page for participants (no sign-in) – their events, stages, times, live stage progress and where to go next |
@@ -73,6 +74,7 @@ editions/{year}/audit/{auto}        every marks save, decision, import and phase
 - Personal details (participants, Centre forms, payments) are readable only by chief tabulators and admins; tabulators and viewers see only names, Sakhas and Centres in the event lists.
 - Centre forms, participants and event lists can be written only while the year is Setting up, by admins and the chief tabulator (who corrects entries on the website and builds the lists). Only admins can remove a whole Centre. The chief can change one field of the year document: `listsBuiltAt`.
 - A stage manager limited to some stages (`stages` on their `users` document) can start events and mark attendance only for events scheduled on those stages; none listed = every stage.
+- A Centre secretary (`role: secretary`, `centre` on their `users` document) can read only their own Centre's form, participants (queried by `centreId`), change request and published results. They write only `requests/{their Centre}` while the year is Setting up; only an admin can approve or reject it (the admin's own save writes the entries). Published results (`centreResults/{Centre}`) are written by admins.
 - Only the owner can move a year from Live back to Setting up, or reopen an archived year.
 - While a year is Live, the scoring rules (`config`) can't be changed except by the owner.
 - A tie decision stores the score and rank of the tie it settles (`score`, `rank`); it counts only while the entry is still tied at that score and rank, so corrected marks always win over an old decision.

@@ -5,7 +5,7 @@ import { LOGO_JPEG } from "./logo.js";
 import { $, $$, esc, toast, fmtDate, fmtTime, downloadXlsx, downloadText, makeThumb, confirmBox } from "./util.js";
 import { slug, listKey, eventIndex, eventDef, LETTERS } from "./compute.js";
 import { readCentreForm } from "./importer.js";
-import { startEdit, vEditCentre, startEventEdit, vEditEvent, editingCentre, stopEdit } from "./entries.js";
+import { startEdit, vEditCentre, startEventEdit, vEditEvent, startReview, vReviewRequest, editingCentre, stopEdit } from "./entries.js";
 import { DEFAULT_CONFIG } from "./defaults.js";
 import { SITE_NAME, ORG_NAME } from "./config.js";
 
@@ -28,13 +28,14 @@ export function vCentres(view, ctx) {
     view.dataset.keep = "1"; view._refresh = () => {};   // never redraw over unsaved edits
     const back = msg => { editMsg = msg; window.scrollTo(0, 0); vCentres(view, ctx); };
     const x = { ...ctx, centreDocs };
-    return ed.mode === "event" ? vEditEvent(view, x, back) : vEditCentre(view, x, back);
+    return ed.mode === "event" ? vEditEvent(view, x, back) : ed.mode === "review" ? vReviewRequest(view, x, back) : vEditCentre(view, x, back);
   }
   view.dataset.keep = "1";
   view.innerHTML = `<div class="view">
     <div class="vhead"><div><h2>Centre forms</h2><p>${isAdmin ? "Upload each Centre's filled Excel form. The site checks it against this year's rules, keeps the photos, and lists anything the Centre must fix. Uploading a Centre again replaces its earlier form. " : ""}To correct entries on the website, use Edit entries next to a Centre (it also finds duplicate people, corrects Sakha names and cleans details), or Edit by event to go through every Centre's entries one event at a time. Save, then build the event lists again.</p></div></div>
     ${setup ? "" : `<div class="banner info">This year is ${esc(phaseName(phase()))}. Centre forms and event lists are locked. To change them, switch the year back to Setting up under Years.</div>`}
     <div id="editMsg">${editMsg}</div>
+    <div id="reqBox"></div>
     ${isAdmin ? `<section class="card"><h3>1. Upload Centre forms</h3>
       <p>Choose one or several .xlsx files. Nothing is saved until you press Save for each Centre.</p>
       <input type="file" id="cf" accept=".xlsx" multiple aria-label="Centre forms (.xlsx)" ${setup ? "" : "disabled"}>
@@ -102,6 +103,11 @@ export function vCentres(view, ctx) {
         ${formDiff(c) ? `<p class="small warn-text">Different from the Centre's form: ${esc(formDiff(c))}.${c.editedOnSite ? " This Centre was edited on the website (entries added, removed or merged), so the counts may have changed since the form." : " Check the counts above against the form; an entry the website could not read is listed under Issues."}</p>` : ""}</div>`;
     };
     const el = $("#centresTable"); if (!el) return;
+    const pend = [...(S.requests || new Map()).entries()].filter(([id, q]) => q.status === "pending" && S.centres.has(id));
+    const rb = $("#reqBox");
+    if (rb) rb.innerHTML = pend.length ? `<div class="banner warn" style="display:grid;gap:6px"><div><b>${pend.length} Centre secretar${pend.length === 1 ? "y has" : "ies have"} sent changes for approval.</b> Check each and approve or reject it.</div>
+      ${pend.map(([id, q]) => `<div class="small">${esc(S.centres.get(id).name)} – ${esc(q.name || q.by)}${q.at ? `, ${esc(fmtTime(q.at))}` : ""} <button class="btn" data-review="${esc(id)}" style="padding:2px 8px">Review</button></div>`).join("")}</div>` : "";
+    if (rb) $$("[data-review]", rb).forEach(b => b.onclick = () => { editMsg = ""; startReview(b.dataset.review, ctx); vCentres(view, ctx); window.scrollTo(0, 0); });
     const be = $("#byEvent");
     if (be) { be.disabled = !(cs.length && S.loaded.participants); be.onclick = () => { if (!S.loaded.participants) return; editMsg = ""; startEventEdit(ctx); vCentres(view, ctx); window.scrollTo(0, 0); }; }
     if (!cs.length) { el.innerHTML = `<p>No Centre forms saved yet.</p>`; return; }
@@ -112,7 +118,7 @@ export function vCentres(view, ctx) {
         <td class="c num">${c.food?.total || 0}</td><td class="c num"><button class="linkbtn" data-fee="${esc(id)}" aria-expanded="false" title="Show how this is worked out">${due(c)}</button>${formDiff(c) ? ` <span class="chip warn" title="${esc(formDiff(c))}">≠ form</span>` : ""}</td>
         <td><input class="in" data-paid="${esc(id)}" size="7" inputmode="numeric" value="${esc(S.payments.get(id)?.amount ?? "")}" aria-label="Paid by ${esc(c.name)}" ${phase() === "archived" || !isAdmin ? "disabled" : ""}></td>
         <td class="c num ${due(c) - paidOf(c) > 0 ? "bad-text" : ""}">${S.payments.has(id) ? due(c) - paidOf(c) : ""}</td>
-        <td class="nowrap">${c.editedOnSite ? '<span class="chip small" title="Last saved from the website editor">edited</span> ' : ""}<button class="btn" data-edit="${esc(id)}" style="padding:2px 8px" ${S.loaded.participants ? "" : "disabled"}>${setup ? "Edit entries" : "View entries"}</button>${setup && isAdmin ? ` <button class="btn danger" data-rm="${esc(id)}" style="padding:2px 8px">Remove</button>` : ""}</td></tr>
+        <td class="nowrap">${S.requests?.get(id)?.status === "pending" ? '<span class="chip warn small" title="The Centre secretary sent changes for approval">changes to approve</span> ' : ""}${c.editedOnSite ? '<span class="chip small" title="Last saved from the website editor">edited</span> ' : ""}<button class="btn" data-edit="${esc(id)}" style="padding:2px 8px" ${S.loaded.participants ? "" : "disabled"}>${setup ? "Edit entries" : "View entries"}</button>${setup && isAdmin ? ` <button class="btn danger" data-rm="${esc(id)}" style="padding:2px 8px">Remove</button>` : ""}</td></tr>
         <tr data-feerow="${esc(id)}" hidden><td colspan="12">${feeBreakdown(c)}</td></tr>
         <tr data-issrow="${esc(id)}" hidden><td colspan="12"><div class="issues">${(c.issues || []).map(x => `<div class="${x.sheet === "Photos" ? "photo" : ""}">${esc(x.sheet)}${x.row ? " row " + esc(x.row) : ""}: ${esc(x.msg)}</div>`).join("")}</div></td></tr>`).join("")}
       <tr><td><b>Total</b></td><td></td><td class="c num"><b>${tot.p}</b></td><td class="c num"><b>${tot.e}</b></td><td class="c num"><b>${tot.t}</b></td><td></td><td></td><td class="c num"><b>${tot.f}</b></td><td class="c num"><b>${tot.d}</b><div class="small muted">fees ${tot.r} + food ${tot.fa}</div></td><td class="num"><b>${tot.paid}</b></td><td class="c num"><b>${tot.d - tot.paid}</b></td><td></td></tr>
@@ -491,28 +497,39 @@ let usersCache = [], usersUnsub = null;
 export function vTeam(view, ctx) {
   const { S, D } = ctx;
   view.dataset.keep = "1";
-  const ROLES = { admin: "Admin", chief: "Chief tabulator", tabulator: "Tabulator", stage: "Stage manager", viewer: "Viewer" };
+  const ROLES = { admin: "Admin", chief: "Chief tabulator", tabulator: "Tabulator", stage: "Stage manager", viewer: "Viewer", secretary: "Centre secretary" };
   const draw = () => {
     const el = $("#teamBody"); if (!el) return;
     const owner = D.ownerEmail();
     const stages = (S.plan && S.plan.stages) || [];
     // a stage manager can be limited to some stages; none ticked = every stage
-    const stageCell = u => u.role !== "stage" ? '<span class="muted small">—</span>'
+    const centres = [...S.centres.entries()].sort((a, b) => (a[1].name || "").localeCompare(b[1].name || ""));
+    // a Centre secretary sees and proposes changes for one Centre only
+    const centreCell = u => !centres.length ? '<span class="muted small">Upload the Centre forms first</span>'
+      : `<select class="in" data-ucentre="${esc(u.email)}" aria-label="Centre of ${esc(u.email)}"><option value="">Choose the Centre…</option>${centres.map(([id, c]) => `<option value="${esc(id)}" ${u.centre === id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}${u.centre && !S.centres.has(u.centre) ? `<option value="${esc(u.centre)}" selected>${esc(u.centre)} (not in this year)</option>` : ""}</select>
+         ${u.centre ? "" : '<div class="small warn-text">No Centre chosen: they see nothing yet</div>'}`;
+    const stageCell = u => u.role === "secretary" ? centreCell(u) : u.role !== "stage" ? '<span class="muted small">—</span>'
       : !stages.length ? '<span class="muted small">Set up stages under Schedule first</span>'
       : `<div class="tm-stages" role="group" aria-label="Stages ${esc(u.email)} manages">${stages.map(st => `<label class="tm-st"><input type="checkbox" data-ust="${esc(u.email)}" value="${esc(st.id)}" ${(u.stages || []).includes(st.id) ? "checked" : ""}> ${esc(st.name)}</label>`).join("")}</div>
          <div class="small ${(u.stages || []).filter(id => stages.some(st => st.id === id)).length ? "muted" : "warn-text"}">${(u.stages || []).filter(id => stages.some(st => st.id === id)).length ? `Sees and runs only the ticked stage${(u.stages || []).length === 1 ? "" : "s"}` : "None ticked: sees and runs every stage"}</div>`;
-    el.innerHTML = `<div class="panel scroll"><table><thead><tr><th>Email</th><th>Name / note</th><th>Role</th><th>Stages</th><th></th></tr></thead><tbody>
+    el.innerHTML = `<div class="panel scroll"><table><thead><tr><th>Email</th><th>Name / note</th><th>Role</th><th>Stages / Centre</th><th></th></tr></thead><tbody>
       <tr><td><b>${esc(owner)}</b></td><td class="muted">Diocese account (always admin)</td><td>Admin</td><td><span class="muted small">All</span></td><td></td></tr>
       ${usersCache.filter(u => u.email !== owner).sort((a, b) => a.email.localeCompare(b.email)).map(u => `<tr><td>${esc(u.email)}</td><td>${esc(u.name || "")}</td>
         <td><select class="in" data-role="${esc(u.email)}" aria-label="Role for ${esc(u.email)}">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${u.role === k ? "selected" : ""}>${v}</option>`).join("")}</select></td>
         <td>${stageCell(u)}</td>
         <td><button class="btn danger" data-rmu="${esc(u.email)}" style="padding:2px 8px" ${u.email === S.user.email ? "disabled title='You cannot remove yourself'" : ""}>Remove</button></td></tr>`).join("")}</tbody></table></div>`;
-    $$("[data-role]", el).forEach(s => s.onchange = () => { const u = usersCache.find(x => x.email === s.dataset.role); D.setUser(u.email, { role: s.value, name: u.name || "", stages: u.stages || [] }).then(() => toast("Role updated")).catch(fail); });
+    $$("[data-role]", el).forEach(s => s.onchange = () => { const u = usersCache.find(x => x.email === s.dataset.role); D.setUser(u.email, { role: s.value, name: u.name || "", stages: u.stages || [], ...(u.centre ? { centre: u.centre } : {}) }).then(() => toast("Role updated")).catch(fail); });
+    $$("[data-ucentre]", el).forEach(s => s.onchange = () => {
+      const u = usersCache.find(x => x.email === s.dataset.ucentre); if (!u) return;
+      u.centre = s.value; draw();
+      D.setUser(u.email, { role: u.role, name: u.name || "", stages: u.stages || [], ...(s.value ? { centre: s.value } : {}) })
+        .then(() => toast(s.value ? `${u.email}: ${S.centres.get(s.value)?.name || s.value}` : `${u.email}: no Centre`)).catch(fail);
+    });
     $$("[data-ust]", el).forEach(c => c.onchange = () => {
       const u = usersCache.find(x => x.email === c.dataset.ust); if (!u) return;
       const ids = $$(`[data-ust="${CSS.escape(u.email)}"]:checked`, el).map(x => x.value);
       u.stages = ids; draw();
-      D.setUser(u.email, { role: u.role, name: u.name || "", stages: ids })
+      D.setUser(u.email, { role: u.role, name: u.name || "", stages: ids, ...(u.centre ? { centre: u.centre } : {}) })
         .then(() => toast(ids.length ? `${u.email}: ${ids.map(id => stages.find(st => st.id === id)?.name || id).join(", ")}` : `${u.email}: every stage`)).catch(fail);
     });
     $$("[data-rmu]", el).forEach(b => b.onclick = async () => { if (await confirmBox($("#teamBody"), { title: `Remove ${b.dataset.rmu}?`, body: "They lose access immediately.", confirmLabel: "Remove", danger: true })) D.removeUser(b.dataset.rmu).then(() => toast("Removed")).catch(fail); });
@@ -525,7 +542,7 @@ export function vTeam(view, ctx) {
       <label class="field"><span>Role</span><select class="txt" id="nuRole">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === "tabulator" ? "selected" : ""}>${v}</option>`).join("")}</select></label></div>
       <div><button class="btn primary" id="nuAdd">Add</button></div></section>
     <div id="teamBody"></div>
-    <section class="card"><h3>Roles</h3><p><b>Admin</b>: everything, including Centre forms, rules, years and this list. <b>Chief tabulator</b>: tabulation plus committee tie decisions, participants and backups. <b>Tabulator</b>: intake ticks, marks entry and verification. <b>Stage manager</b>: their stage's running order (start / completed) and Present / Absent for each entry; no marks. Tick the stages each stage manager runs in the <b>Stages</b> column: they see and change only those (none ticked = every stage). <b>Viewer</b>: results and scoreboard only.</p></section></div>`;
+    <section class="card"><h3>Roles</h3><p><b>Admin</b>: everything, including Centre forms, rules, years and this list. <b>Chief tabulator</b>: tabulation plus committee tie decisions, participants and backups. <b>Tabulator</b>: intake ticks, marks entry and verification. <b>Stage manager</b>: their stage's running order (start / completed) and Present / Absent for each entry; no marks. Tick the stages each stage manager runs in the <b>Stages</b> column: they see and change only those (none ticked = every stage). <b>Viewer</b>: results and scoreboard only. <b>Centre secretary</b>: only their own Centre (choose it in the <b>Stages / Centre</b> column): they check its entries and send corrections, which wait under Centre forms for an admin to approve; nothing can be sent once the year is Live. After the Kalamela they see their Centre's results when you publish them (Results &amp; ties → Publish to Centre secretaries). They never see marks or other Centres.</p></section></div>`;
   $("#nuAdd").onclick = async () => {
     const email = $("#nuEmail").value.trim().toLowerCase(), name = $("#nuName").value.trim(), role = $("#nuRole").value;
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast("Enter a valid email address.", "bad");
