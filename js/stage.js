@@ -3,7 +3,7 @@
 // Live stage progress lives in public/{year}/status/{eventKey}; stage attendance in editions/{year}/att/{eid}.
 
 import { $, $$, esc, toast, enqueue, confirmBox } from "./util.js";
-import { autoPlan, normalise, MAX_PANELS, MAX_JUDGES } from "./autoplan.js";
+import { autoPlan, normalise, MAX_PANELS, MAX_JUDGES, toMin, toHHMM } from "./autoplan.js";
 
 const store = { get: k => { try { return localStorage.getItem("mk." + k); } catch { return null; } },
                 set: (k, v) => { try { localStorage.setItem("mk." + k, v); } catch {} } };
@@ -38,16 +38,18 @@ export function vSchedule(view, ctx) {
         <label class="field"><span>Kind</span><select class="txt" data-skind="${i}" ${locked ? "disabled" : ""}><option value="stage" ${s.kind !== "room" ? "selected" : ""}>Stage</option><option value="room" ${s.kind === "room" ? "selected" : ""}>Room (written / drawing)</option></select></label>
         <button class="btn danger" data-sdel="${i}" ${locked ? "disabled" : ""} title="Remove ${esc(s.name)}">Remove</button></div>`).join("")
       : '<p class="muted">No stages yet. Add the stages and rooms used on the day.</p>';
+    if (work.stages.length) $("#schStages").insertAdjacentHTML("beforeend", `<p class="small muted" style="margin:6px 0 0">Each event has its own <b>Minutes</b> (per entry on a stage, or for the whole event when everyone writes or draws at once). They are the same minutes as in Auto-plan's event table, so Group I and Group II of an event share them. <b>Fill times</b> uses them, with ${esc(String(A().gap))} minutes between events and no event across lunch (${esc(A().lunchAt)}, ${esc(String(A().lunchMins))} min).</p>`);
     $("#schPlan").innerHTML = work.stages.map(s => {
       const evs = lists.filter(L => q(s.id, L)).sort((a, b) => work.items[a.key].order - work.items[b.key].order);
       return `<section class="card"><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;justify-content:space-between">
           <h3>${esc(s.name)} <span class="muted small">${s.kind === "room" ? "Room" : "Stage"} · ${evs.length} event(s)</span></h3>
           <div class="filltimes"><label class="field"><span>First start</span><input class="txt" type="time" data-fstart="${esc(s.id)}" value="${esc(s.first || "09:00")}" ${locked ? "disabled" : ""}></label>
-          <label class="field"><span>Minutes per entry</span><input class="txt" type="number" min="1" max="60" data-fmin="${esc(s.id)}" value="${esc(s.perEntry || 6)}" style="width:6em" ${locked ? "disabled" : ""}></label>
-          <button class="btn" data-fill="${esc(s.id)}" ${locked || !evs.length ? "disabled" : ""}>Fill times</button></div></div>
-        ${evs.length ? `<div class="scroll"><table><thead><tr><th class="c">#</th><th>Event</th><th class="c">Entries</th><th>Planned start</th><th>Move to</th><th></th></tr></thead><tbody>
+          <button class="btn" data-fill="${esc(s.id)}" ${locked || !evs.length ? "disabled" : ""} title="Planned starts one after another, using each event's minutes, ${esc(String(A().gap))} min between events and the lunch break">Fill times</button></div></div>
+        ${evs.length ? `<div class="scroll"><table><thead><tr><th class="c">#</th><th>Event</th><th class="c">Entries</th><th>Minutes</th><th>Planned start</th><th class="c">Ends about</th><th>Move to</th><th></th></tr></thead><tbody>
           ${evs.map((L, i) => `<tr><td class="c num">${i + 1}</td><td>${esc(label(L))}${work.items[L.key].panel ? `<div class="small muted">Judges: ${esc(work.items[L.key].panel)}</div>` : ""}</td><td class="c num">${(L.entries || []).length}</td>
+            <td style="white-space:nowrap"><input class="in" type="number" min="1" max="240" style="width:4.5em" data-imins="${esc(L.ev)}" value="${esc(minsOf(L))}" aria-label="Minutes for ${esc(L.ev)} (${perWhole(L)})" ${locked ? "disabled" : ""}> <span class="small muted">${perWhole(L)}</span></td>
             <td><input class="in" type="time" data-start="${esc(L.key)}" value="${esc(work.items[L.key].start || "")}" aria-label="Planned start: ${esc(label(L))}" ${locked ? "disabled" : ""}></td>
+            <td class="c num" data-end="${esc(L.key)}">${esc(endOf(L))}</td>
             <td><select class="in" data-move="${esc(L.key)}" aria-label="Move ${esc(label(L))}" ${locked ? "disabled" : ""}>${stageOpts(s.id)}<option value="-">Not scheduled</option></select></td>
             <td style="white-space:nowrap"><button class="btn" data-up="${esc(L.key)}" ${locked || i === 0 ? "disabled" : ""} title="Earlier" aria-label="Earlier">↑</button> <button class="btn" data-down="${esc(L.key)}" ${locked || i === evs.length - 1 ? "disabled" : ""} title="Later" aria-label="Later">↓</button></td></tr>`).join("")}
           </tbody></table></div>` : '<p class="muted">Nothing on this stage yet. Add events from "Not scheduled" below.</p>'}</section>`;
@@ -59,6 +61,14 @@ export function vSchedule(view, ctx) {
   };
   // ---------------- Auto-plan settings
   const cfgEvents = () => (ctx.cfg().events || []);
+  // Each event's own minutes (shared with Auto-plan's event table): per entry on a stage, or the whole event
+  // when everyone writes or draws at once ("Room" in Auto-plan). Group I and Group II of an event share them.
+  const evSet = L => A().events[L.ev] || { where: "stage", mins: 6 };
+  const minsOf = L => evSet(L).mins || 6;
+  const perWhole = L => (evSet(L).where === "room" ? "whole event" : "per entry");
+  const durOf = L => (evSet(L).where === "room" ? minsOf(L) : Math.max(1, (L.entries || []).length) * minsOf(L));
+  const clock = m => new Date(2000, 0, 1, Math.floor(m / 60) % 24, m % 60).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });   // same style as the time boxes
+  const endOf = L => { const st = work.items[L.key] && work.items[L.key].start; return st ? clock(toMin(st) + durOf(L)) : "–"; };
   const entriesOf = name => lists.filter(L => L.ev === name).reduce((n, L) => n + (L.entries || []).length, 0);
   const A = () => (work.auto = normalise(work.auto, ctx.cfg()));
   const dis = locked ? "disabled" : "";
@@ -141,9 +151,14 @@ export function vSchedule(view, ctx) {
       ${rp.busiest.length ? `<p class="small muted">Busiest participants (chest number: events): ${rp.busiest.map(([c, n]) => `${esc(c)}: ${n}`).join(" · ")}</p>` : ""}`;
   };
   const fillTimes = s => {
-    const [h, m] = String(s.first || "09:00").split(":").map(Number); let t = (h || 9) * 60 + (m || 0);
-    lists.filter(L => work.items[L.key] && work.items[L.key].stage === s.id).sort((a, b) => work.items[a.key].order - work.items[b.key].order)
-      .forEach(L => { work.items[L.key].start = `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; t += Math.max(1, (L.entries || []).length) * (s.perEntry || 6); });
+    const a = A(), l0 = toMin(a.lunchAt), l1 = l0 + (a.lunchMins || 0);
+    let t = toMin(s.first || "09:00");
+    lists.filter(L => work.items[L.key] && work.items[L.key].stage === s.id).sort((x, y) => work.items[x.key].order - work.items[y.key].order)
+      .forEach(L => {
+        const d = durOf(L);
+        if (a.lunchMins > 0 && t < l1 && l0 < t + d) t = l1;   // nothing runs across lunch
+        work.items[L.key].start = toHHMM(t); t += d + (a.gap || 0);
+      });
   };
   const renumber = id => lists.filter(L => work.items[L.key] && work.items[L.key].stage === id)
     .sort((a, b) => work.items[a.key].order - work.items[b.key].order).forEach((L, i) => { work.items[L.key].order = i + 1; });
@@ -173,14 +188,14 @@ export function vSchedule(view, ctx) {
     if (d.sname) work.stages[+d.sname].name = t.value.slice(0, 40);
     if (d.start) { work.items[d.start].start = t.value; const s = work.stages.find(x => x.id === work.items[d.start].stage); if (s) s.filled = false; }
     if (d.fstart) work.stages.find(s => s.id === d.fstart).first = t.value;
-    if (d.fmin) work.stages.find(s => s.id === d.fmin).perEntry = Math.max(1, Math.min(60, Number(t.value) || 6));
+    if (d.start) { const L = lists.find(x => x.key === d.start), c = view.querySelector(`[data-end="${CSS.escape(d.start)}"]`); if (L && c) c.textContent = endOf(L); }
   };
   view.onchange = e => {
     if (view.dataset.v !== "schedule") return;
     const t = e.target, d = t.dataset;
-    if (d.a) { A(); work.auto = normalise(work.auto, ctx.cfg()); drawAuto(); return; }
+    if (d.a) { A(); work.auto = normalise(work.auto, ctx.cfg()); for (const st of work.stages) if (st.filled) fillTimes(st); drawAuto(); draw(); return; }
     if (d.ab) { A()[d.ab] = t.checked; return; }
-    if (d.aev) { const x = A().events[d.aev]; if (d.af === "mins") x.mins = Number(t.value); else x[d.af] = t.value; work.auto = normalise(work.auto, ctx.cfg()); drawAuto(); return; }
+    if (d.aev) { const x = A().events[d.aev]; if (d.af === "mins") x.mins = Number(t.value); else x[d.af] = t.value; work.auto = normalise(work.auto, ctx.cfg()); drawAuto(); draw(); return; }
     if (d.pn !== undefined) {
       const a = A(), p = a.panels[+d.pn];
       if (d.pf === "name") {
@@ -191,6 +206,13 @@ export function vSchedule(view, ctx) {
         p.name = nn;
       } else p[d.pf] = Number(t.value);
       work.auto = normalise(work.auto, ctx.cfg()); drawAuto(); return;
+    }
+    if (d.imins !== undefined) {   // an event's minutes, typed in a stage's list: same setting as in Auto-plan's event table
+      const x = A().events[d.imins]; if (!x) return;
+      x.mins = Math.max(1, Math.min(240, Math.round(Number(t.value)) || x.mins));
+      work.auto = normalise(work.auto, ctx.cfg());
+      for (const s of work.stages) if (s.filled && lists.some(L => L.ev === d.imins && work.items[L.key] && work.items[L.key].stage === s.id)) fillTimes(s);
+      drawAuto(); draw(); return;
     }
     if (d.skind) { work.stages[+d.skind].kind = t.value; draw(); }
     if (d.move) {
@@ -225,7 +247,7 @@ export function vSchedule(view, ctx) {
       if (s && s.filled) fillTimes(s); else if (sibs.some(L => work.items[L.key].start)) toast('Order changed. Press "Fill times" to update the planned times.');
       draw();
     }
-    if (d.fill) { const s = work.stages.find(x => x.id === d.fill); fillTimes(s); s.filled = true; draw(); toast(`Times filled for ${s.name}. Moving events up or down now updates them too.`); }
+    if (d.fill) { const s = work.stages.find(x => x.id === d.fill); fillTimes(s); s.filled = true; draw(); toast(`Times filled for ${s.name} using each event's minutes. Moving events or changing minutes now updates them too.`); }
   };
   $("#schReset").onclick = () => { work = structuredClone(S.plan || { stages: [], items: {} }); drawAuto(); $("#apOut").innerHTML = ""; draw(); };
   $("#apDefaults").onclick = () => { work.auto = normalise({}, ctx.cfg()); drawAuto(); toast("Auto-plan settings set back to the defaults (not saved yet)."); };

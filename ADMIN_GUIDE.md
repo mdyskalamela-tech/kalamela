@@ -164,7 +164,10 @@ People sign in with their own Google (Gmail) account. Add the exact Gmail addres
   - Two tick boxes: Middle events wait until every First event has finished; Last events wait until every individual event has finished. Unticking the second one lets team events start earlier, which shortens the day.
   - The result shows the estimated finish time for each stage and room and warns if the day runs late. If it does, add a stage, untick the second box, or lower the minutes.
   - Check the plan, move events with ↑ ↓ or change times if needed, then click **Save and publish**. The Auto-plan settings are saved with the schedule and come back next year.
-- You can still plan by hand: add the stages and rooms, put each event on one using **Put on**, order them with ↑ ↓, and use **Fill times** (first start + minutes per entry). Click **Save and publish**. This also updates the participants' **My Kalamela** page. You can change it again any time, including on the day.
+- You can still plan by hand: add the stages and rooms, put each event on one using **Put on**, order them with ↑ ↓, set the stage's **First start** and press **Fill times**. Click **Save and publish**.
+  - **Each event has its own Minutes** in the stage's list, e.g. Bible Reading 6, Elocution 6, Recitation 8 per entry, so events sharing a stage get their own length. Written and drawing events show minutes for the **whole event**, since everyone writes at once. These are the same minutes as in Auto-plan's event table, and Group I and Group II of an event share them.
+  - **Fill times** plans each event after the previous one: its minutes × entries, plus the **Minutes between events on a stage**, and moves an event to after lunch rather than running across it. **Ends about** shows when each event should finish.
+  - After Fill times, changing an event's minutes or moving it with ↑ ↓ updates the times by itself. Typing a start time by hand switches that off for the stage until you press Fill times again. This also updates the participants' **My Kalamela** page. You can change it again any time, including on the day.
 - Add stage managers under **Team & roles** with the role **Stage manager**.
 - Hold a **practice run** with the tabulation team and stage managers on the venue Wi-Fi, using a few made-up marks.
 - **Backup & audit → Clear practice marks.**
