@@ -3,14 +3,19 @@ Kalamela website – update of 8 Dec 2026 (on top of the 7 Dec version 3, alread
     Recitation 8 per entry; written/drawing events: minutes for the whole event). Same minutes as in
     Auto-plan's event table. Fill times uses them, adds the gap between events, skips lunch, and each
     row shows "Ends about".
+  • Security fix: Centre form sheet names are decoded once, not twice (GitHub code scanning alert #2,
+    "Double escaping or unescaping" in js/importer.js). Reading Centre forms and photos is unchanged.
 
 Files (upload to GitHub keeping the same folders):
   js/stage.js
+  js/importer.js
   ADMIN_GUIDE.md
 No change to firestore.rules.
 
 Order:
-1. Upload both files to github.com/nelsonsvarghese-ctrl/kalamela, then sync the Diocese fork
+1. Upload the three files to github.com/nelsonsvarghese-ctrl/kalamela, then sync the Diocese fork
    (mdyskalamela-tech/kalamela → Sync fork → Update branch).
 2. Wait a minute, open the site, press Ctrl+Shift+R.
 3. Settings → Schedule: check the Minutes for each event, press Fill times on each stage, then Save and publish.
+4. GitHub → Security → Code scanning: after the next scan (a few minutes after the upload), alert #2 should
+   show as Fixed/Closed by itself.

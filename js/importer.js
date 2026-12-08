@@ -4,6 +4,16 @@
 
 import { eventDef, groupForDob } from "./compute.js";
 
+/** Decode XML character entities in one pass, so "&amp;quot;" becomes the text "&quot;" and is not decoded twice. */
+const XML_ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+function unXml(s) {
+  return String(s ?? "").replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (m, hex, dec, name) => {
+    if (name) return XML_ENT[name.toLowerCase()];
+    const code = hex ? parseInt(hex, 16) : Number(dec);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+  });
+}
+
 const s = v => (v == null ? "" : String(v).trim());
 
 function pad(n) { return String(n).padStart(2, "0"); }
@@ -66,7 +76,7 @@ export async function extractPictures(buf, JSZip, namedRows = () => null) {
   const wb = await read("xl/workbook.xml"); if (!wb) return out;
   const wbRels = parseRels(await read("xl/_rels/workbook.xml.rels"));
   const sheets = [...wb.matchAll(/<sheet\b[^>]*>/g)].map(m => attrs(m[0]))
-    .map(a => ({ name: a.name.replace(/&amp;/g, "&").replace(/&apos;/g, "'").replace(/&quot;/g, '"'), path: resolve("xl/workbook.xml", wbRels[a["r:id"]] || "") }));
+    .map(a => ({ name: unXml(a.name), path: resolve("xl/workbook.xml", wbRels[a["r:id"]] || "") }));
 
   // rich-value pictures
   let richImg = [], vmToRv = [], futToRv = [];
