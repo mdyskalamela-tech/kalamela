@@ -224,6 +224,14 @@ People: 1 chief tabulator, 1 intake desk, pairs of operator + verifier (about on
 
 **Stage managers** (on a phone): open the site and choose your stage. When an event begins, press **Start**; when it ends, press **Mark completed** (starting the next event also completes the previous one). As each entry is called, tap **Present** or **Absent**. Participants see the progress live on their phones, and the tabulation room sees it under Control. Anyone marked Absent on stage appears as Absent in Marks entry already; the operator can change it if the judging sheet differs.
 
+**Timers (open stage)**: open an event on the Stage screen. Each participant has a **⏱ Start timer** button: tap it the moment they come to the stage. They are marked Present, and their own countdown starts, so participants can start at different times.
+- Each event uses the Manual's times, e.g. **Elocution**: Preparation 10 min, then Speech 5 min (warning 1 minute before the end); **Bible Reading**: finding the passage 1 min, then reading 4 min; **Recitation** 7 min; **Essay, Story, Poem Writing, Pencil Drawing, Cartoon, Clay Modelling**: topic and thinking time 10 min, then 30 min (Painting 45 min), with a warning 5 minutes before the end.
+- When preparation ends, the row says **call to stage**; tap **Start speech** when the speaker begins. Writing starts by itself after the topic time.
+- Warnings and **TIME UP** beep and vibrate the phone, and the box at the top of the screen lists everyone who needs attention. Tap **Finished** when the paper is collected or the speaker stops.
+- **Start for all** starts everyone in an event together (e.g. Quiz). **Change** next to the timer sets other minutes for an event on that phone.
+- Keep the Stage screen open; the phone's screen stays on while timers run. Timers are kept on that phone (they survive a reload), so one phone should run the timers for a stage or room.
+- In a room (written and drawing events), several events can be on at the same time; starting one doesn't complete the others.
+
 **Participants**: scan the QR code on their admit card, or open the website address followed by `/me.html` and type their chest number. They see each of their events, the stage, the planned time, whether it's on now or done, and where to go next. No sign-in is needed, and the page shows no names or personal details.
 
 

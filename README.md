@@ -28,6 +28,7 @@ For setup and yearly use, read **ADMIN_GUIDE.md** first. This section is for who
 | `js/app.js` | App shell, roles, navigation and the tabulation/results screens |
 | `js/admin.js` | Centre forms, participants and admit cards, rules editor, years, team & roles, backup & audit |
 | `js/stage.js` | Schedule screen (stages/rooms, running order, planned times), Stage screen for stage managers, and the data published for participants |
+| `js/timers.js` | Stage timers: each participant's own countdown (preparation, performance, writing), warnings, time-up alerts; kept on the stage manager's phone |
 | `js/entries.js` | Centre forms → Edit entries (one Centre, with Tidy up: merging duplicate people, correcting Sakha names, cleaning names and WhatsApp numbers) and Edit by event (every Centre, one event at a time). Loads saved Centres into an editor, checks them with the upload's rules, and saves them the same way as an upload (chest numbers and photos kept) |
 | `js/secretary.js` | Centre secretaries: My Centre's entries (changes sent for approval) and My Centre's results (published by an admin) |
 | `js/exports.js` | Lists to hand out: per-Centre lists for Centre secretaries (participants, chest numbers, events, team numbers) and stage manager lists (events by stage in running order), as PDF (jsPDF) or Excel |

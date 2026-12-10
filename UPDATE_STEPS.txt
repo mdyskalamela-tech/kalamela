@@ -1,21 +1,20 @@
-Kalamela website – update of 8 Dec 2026 (on top of the 7 Dec version 3, already on GitHub)
-  • Schedule: each event has its own Minutes in the stage lists (e.g. Bible Reading 6, Elocution 6,
-    Recitation 8 per entry; written/drawing events: minutes for the whole event). Same minutes as in
-    Auto-plan's event table. Fill times uses them, adds the gap between events, skips lunch, and each
-    row shows "Ends about".
-  • Security fix: Centre form sheet names are decoded once, not twice (GitHub code scanning alert #2,
-    "Double escaping or unescaping" in js/importer.js). Reading Centre forms and photos is unchanged.
+Kalamela website – update of 10 Dec 2026 (on top of the 8 Dec update, already on GitHub)
+  • Stage timers (open stage): each participant's own timer, started when they come to the stage.
+    Elocution: Preparation 10 → Speech 5 min; writing/drawing: topic 10 → 30 min (Painting 45); recitation 7;
+    warnings before the end, TIME UP alerts (beep + vibration), a box at the top listing who needs attention,
+    "Start for all", and changeable times. In rooms, several events can run at once.
 
 Files (upload to GitHub keeping the same folders):
+  js/timers.js   (new file)
   js/stage.js
-  js/importer.js
+  css/app.css
+  index.html
   ADMIN_GUIDE.md
-No change to firestore.rules.
+  README.md
+No change to firestore.rules. Timers use no database reads or writes.
 
 Order:
-1. Upload the three files to github.com/nelsonsvarghese-ctrl/kalamela, then sync the Diocese fork
-   (mdyskalamela-tech/kalamela → Sync fork → Update branch).
-2. Wait a minute, open the site, press Ctrl+Shift+R.
-3. Settings → Schedule: check the Minutes for each event, press Fill times on each stage, then Save and publish.
-4. GitHub → Security → Code scanning: after the next scan (a few minutes after the upload), alert #2 should
-   show as Fixed/Closed by itself.
+1. Upload the files to github.com/nelsonsvarghese-ctrl/kalamela (js/timers.js into the js folder),
+   then sync the Diocese fork (mdyskalamela-tech/kalamela → Sync fork → Update branch).
+2. Wait a minute, open the site on a phone, press refresh (Ctrl+Shift+R on a laptop).
+3. Stage screen → open an event → ⏱ Start timer on one chest number → check the countdown, then Reset.

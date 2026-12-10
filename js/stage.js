@@ -4,6 +4,7 @@
 
 import { $, $$, esc, toast, enqueue, confirmBox } from "./util.js";
 import { autoPlan, normalise, MAX_PANELS, MAX_JUDGES, toMin, toHHMM } from "./autoplan.js";
+import * as T from "./timers.js";
 
 const store = { get: k => { try { return localStorage.getItem("mk." + k); } catch { return null; } },
                 set: (k, v) => { try { localStorage.setItem("mk." + k, v); } catch {} } };
@@ -304,8 +305,49 @@ export function myStageList(S) {
   const mine = S.role === "stage" && Array.isArray(S.myStages) && S.myStages.length ? S.myStages : null;
   return mine ? all.filter(s => mine.includes(s.id)) : all;
 }
+// ---------------- participant timers (open stage): one ticker for the whole page
+let ticker = null, editTimes = null;
+function startTicker(view) {
+  if (ticker) return;
+  ticker = setInterval(() => {
+    const states = T.allStates(); let running = false; const due = new Map();   // alerts due this second, grouped
+    for (const eid of Object.keys(states)) {
+      const r = T.tick(eid); if (!r) continue;
+      if (!r.t.end) running = true;
+      for (const a of r.alerts) {
+        const msg = a.kind === "warn" ? `${a.p.warn} minute${a.p.warn > 1 ? "s" : ""} left` : a.kind === "up" ? "TIME UP" : a.nextP && !a.nextP.auto ? `${a.p.label} over – call to stage` : `${a.p.label} over – ${a.nextP ? a.nextP.label.toLowerCase() + " started" : ""}`;
+        const k = a.kind + "|" + a.t.ev + "|" + msg; if (!due.has(k)) due.set(k, { kind: a.kind, ev: a.t.ev, msg, chests: [] }); due.get(k).chests.push(a.t.chest);
+      }
+    }
+    if (due.size) {
+      const list = [...due.values()], worst = list.find(x => x.kind !== "warn") || list[0];
+      T.ring(worst.kind);
+      toast(list.map(x => `${x.ev} – chest ${x.chests.join(", ")}: ${x.msg}`).join(" · "), worst.kind === "warn" ? "" : "bad");
+    }
+    T.keepAwake(running);
+    if (view.dataset.v !== "stage") return;
+    for (const box of view.querySelectorAll("[data-teid]")) box.innerHTML = T.timerHtml(box.dataset.teid, box.dataset.tev, box.dataset.tchest, box.dataset.tw === "1");
+    const strip = view.querySelector("#timerStrip"); if (strip) strip.innerHTML = stripHtml(view._stageEids || new Set());
+  }, 1000);
+}
+/** Alert strip at the top of the Stage screen: timers on this stage that need attention, most urgent first. */
+function stripHtml(eids) {
+  const now = Date.now(), rows = [];
+  for (const [eid, t] of Object.entries(T.allStates())) {
+    if (!eids.has(eid) || t.end) continue;
+    const r = T.tick(eid, now); if (!r) continue;
+    const kind = r.over ? "over" : r.t.wait ? "wait" : r.warn ? "warn" : "run";
+    rows.push({ eid, t, r, kind, rank: { over: 0, wait: 1, warn: 2, run: 3 }[kind] });
+  }
+  if (!rows.length) return "";
+  rows.sort((a, b) => a.rank - b.rank || a.r.left - b.r.left);
+  const need = rows.filter(x => x.kind !== "run");
+  return `<div class="tstrip${need.length ? " alert" : ""}"><b>${rows.length} timer${rows.length > 1 ? "s" : ""} running${need.length ? ` · ${need.length} need${need.length > 1 ? "" : "s"} you` : ""}</b>
+    ${rows.slice(0, 8).map(x => `<span class="tchip ${x.kind}">${esc(x.t.chest)} · ${x.kind === "over" ? "TIME UP" : x.kind === "wait" ? "call to stage" : T.mmss(x.r.left)}</span>`).join("")}${rows.length > 8 ? `<span class="muted">+${rows.length - 8} more</span>` : ""}</div>`;
+}
 export function vStage(view, ctx) {
   const { S, gl, D } = ctx;
+  T.useEdition(S.ed); startTicker(view);
   const stages = myStageList(S);
   if (!(S.plan && S.plan.stages || []).length) { view.innerHTML = `<div class="panel empty"><b>No schedule yet</b><span>The admin sets up stages and the running order under Settings → Schedule.</span></div>`; return; }
   if (!stages.length) { view.innerHTML = `<div class="panel empty"><b>No stage given to you yet</b><span>The admin chooses which stages you manage under Settings → Team &amp; roles. Ask them to tick your stage, then this page updates by itself.</span></div>`; return; }
@@ -319,6 +361,19 @@ export function vStage(view, ctx) {
   const done = queue.filter(L => st(L) === "done").length;
   const attOf = eid => (S.att.get(eid) || {}).att || "";
   const writable = ctx.phase() !== "archived";
+  /** Timer settings for an event (phases and minutes) and "start for everyone present". */
+  const timesBar = L => {
+    const ph = T.phasesFor(L.ev), editing = editTimes === L.ev;
+    if (editing) return `<div class="ttimes edit"><b>Timer for ${esc(L.ev)}</b> <span class="small muted">(this phone; Group I and II share it)</span>
+      ${ph.map((p, i) => `<div class="tphase"><label class="field"><span>Step ${i + 1}</span><input class="txt" data-tpl="${i}" value="${esc(p.label)}" maxlength="40"></label>
+        <label class="field"><span>Minutes</span><input class="txt" type="number" min="0.5" max="240" step="0.5" data-tpm="${i}" value="${esc(p.mins)}" style="width:6em"></label>
+        <label class="field"><span>Warn before end</span><input class="txt" type="number" min="0" max="60" data-tpw="${i}" value="${esc(p.warn)}" style="width:6em"></label></div>`).join("")}
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" data-tsave="${esc(L.ev)}">Save</button><button class="btn" data-tdefault="${esc(L.ev)}">Use the Manual's times</button><button class="btn" data-tcancel="1">Cancel</button></div></div>`;
+    const ready = (L.entries || []).filter(e => attOf(e.eid) !== "Absent" && !T.allStates()[e.eid]).length;
+    return `<div class="ttimes"><span>⏱ <b>Timer:</b> ${esc(T.phaseSummary(ph))}</span>
+      ${writable ? `<button class="linkbtn" data-tedit="${esc(L.ev)}">Change</button>${ready > 1 ? `<button class="btn" data-tall="${esc(L.key)}" title="For events where everyone starts together">Start for all ${ready} not started</button>` : ""}` : ""}
+      <button class="linkbtn" data-tsound="1">${T.isSoundOn() ? "🔔 Sound on" : "🔕 Sound off"}</button></div>`;
+  };
   const card = L => {
     const s = st(L), entries = L.entries || [], pres = entries.filter(e => attOf(e.eid) === "Present").length, abs = entries.filter(e => attOf(e.eid) === "Absent").length;
     const tag = L === active ? '<span class="pill s-ready">On stage now</span>' : L === next ? '<span class="pill s-verify">Next</span>' : statusPill(s);
@@ -331,10 +386,11 @@ export function vStage(view, ctx) {
           <span class="sc-ord">${items[L.key].order}</span>
           <span class="sc-title"><b>${esc(L.ev)}</b> <span class="muted">· ${esc(gl(L.grp))}</span><br><span class="small muted">${items[L.key].start ? "Planned " + esc(items[L.key].start) + " · " : ""}${entries.length} ${L.grp === "Team" ? "team(s)" : "entries"} · ${pres} present · ${abs} absent · ${entries.length - pres - abs} pending</span></span></button>
         <span class="sc-right">${tag}${btns}</span></div>
-      ${open ? `<div class="sc-body">${entries.length ? entries.map(e => {
+      ${open ? `<div class="sc-body">${timesBar(L)}${entries.length ? entries.map(e => {
           const a = attOf(e.eid), mem = e.members ? `<div class="small muted">${e.members.map(m => esc(m.chest || "?")).join(", ")}</div>` : "";
           return `<div class="attrow"><div><span class="chestno">${esc(e.id)}</span> <span class="small muted">${esc(e.name || "")}</span>${mem}</div>
-            <div class="seg" role="group" aria-label="Attendance chest ${esc(e.id)}">${["", "Present", "Absent"].map(v => `<button class="${a === v ? "on " + (v || "pend").toLowerCase() : ""}" data-att="${v}" data-eid="${esc(e.eid)}" ${writable ? "" : "disabled"} aria-pressed="${a === v}">${v || "Pending"}</button>`).join("")}</div></div>`;
+            <div class="seg" role="group" aria-label="Attendance chest ${esc(e.id)}">${["", "Present", "Absent"].map(v => `<button class="${a === v ? "on " + (v || "pend").toLowerCase() : ""}" data-att="${v}" data-eid="${esc(e.eid)}" ${writable ? "" : "disabled"} aria-pressed="${a === v}">${v || "Pending"}</button>`).join("")}</div>
+            ${a === "Absent" ? "" : `<div class="ttimer" data-teid="${esc(e.eid)}" data-tev="${esc(L.ev)}" data-tchest="${esc(e.id)}" data-tw="${writable ? 1 : 0}">${T.timerHtml(e.eid, L.ev, e.id, writable)}</div>`}</div>`;
         }).join("") : '<p class="muted">No entries in this event.</p>'}</div>` : ""}
     </article>`;
   };
@@ -344,8 +400,11 @@ export function vStage(view, ctx) {
       <span class="muted">${done} of ${queue.length} completed</span></div>
     ${active ? `<section class="stage-focus"><div><div class="small" style="font-weight:700;text-transform:uppercase;letter-spacing:.06em">Live now · ${esc(stages.find(s=>s.id===sid)?.name || 'Stage')}</div><h3>${esc(active.ev)} · ${esc(gl(active.grp))}</h3><div class="focus-meta">${(active.entries||[]).length} entries · ${active.entries.filter(e=>attOf(e.eid)==="Present").length} present · ${active.entries.filter(e=>attOf(e.eid)==="Absent").length} absent</div>${next?`<div class="focus-meta">Up next: <b>${esc(next.ev)} · ${esc(gl(next.grp))}</b></div>`:''}</div><span class="pill s-ready">In progress</span></section>`
       : next ? `<section class="stage-focus" style="border-color:var(--info);background:var(--info-bg)"><div><div class="small" style="font-weight:700;text-transform:uppercase;letter-spacing:.06em">Coming up next</div><h3>${esc(next.ev)} · ${esc(gl(next.grp))}</h3><div class="focus-meta">${next.entries.length} entries · Planned ${esc(items[next.key].start || 'time not set')}</div></div><span class="pill s-verify">Ready to start</span></section>` : queue.length ? '<div class="banner ok">Everything on this stage is completed.</div>' : ""}
+    <div id="timerStrip"></div>
     <div class="stage-progress" aria-label="Stage completion"><i style="width:${queue.length ? done/queue.length*100 : 0}%"></i></div><div class="small muted">${done} of ${queue.length} events completed on this stage</div>
     <div class="stagelist">${queue.length ? queue.map(card).join("") : '<div class="panel empty"><b>Nothing scheduled on this stage</b></div>'}</div></div>`;
+  view._stageEids = new Set(queue.flatMap(L => (L.entries || []).map(e => e.eid)));
+  $("#timerStrip").innerHTML = stripHtml(view._stageEids);
   $("#stagePick").onchange = e => { store.set("stage", e.target.value); openKey = null; vStage(view, ctx); };
   view.onclick = e => {
     if (view.dataset.v !== "stage") return;
@@ -353,12 +412,40 @@ export function vStage(view, ctx) {
     if (d.open) { openKey = openKey === d.open ? "" : d.open; vStage(view, ctx); return; }
     if (d.go) {
       const jobs = [];
-      if (d.go === "active") for (const L of queue) if (L.key !== d.key && st(L) === "active") { jobs.push([L.key, "done"]); S.status.set(L.key, { status: "done" }); }
+      const isRoom = (stages.find(x => x.id === sid) || {}).kind === "room";   // rooms run several events at once (open stage)
+      if (d.go === "active" && !isRoom) for (const L of queue) if (L.key !== d.key && st(L) === "active") { jobs.push([L.key, "done"]); S.status.set(L.key, { status: "done" }); }
       jobs.push([d.key, d.go]); S.status.set(d.key, { status: d.go });
       if (d.go === "done") { const i = queue.findIndex(L => L.key === d.key); const nx = queue.slice(i + 1).find(L => st(L) === "pending"); openKey = nx ? nx.key : d.key; } else openKey = d.key;
       vStage(view, ctx);
       for (const [k, s] of jobs) enqueue("stage-" + k, () => D.setStageStatus(S.ed, k, s)).catch(() => toast("Couldn't save – check the connection.", "bad"));
       return;
+    }
+    // ---- timers
+    const L = d.tall ? queue.find(x => x.key === d.tall) : d.tstart ? queue.find(x => (x.entries || []).some(e => e.eid === d.tstart)) : null;
+    const begin = (eid, chest, ev) => {
+      T.unlockAudio(); T.start(eid, ev, chest);
+      if (attOf(eid) !== "Present") { S.att.set(eid, { att: "Present" }); enqueue("att-" + eid, () => D.saveAtt(S.ed, eid, "Present")).catch(() => {}); }   // came to the stage = present
+    };
+    const goActive = key => { if (st(queue.find(x => x.key === key)) === "pending") { const isRoom = (stages.find(x => x.id === sid) || {}).kind === "room"; const jobs = [];
+      if (!isRoom) for (const x of queue) if (x.key !== key && st(x) === "active") { jobs.push([x.key, "done"]); S.status.set(x.key, { status: "done" }); }
+      jobs.push([key, "active"]); S.status.set(key, { status: "active" });
+      for (const [k, v] of jobs) enqueue("stage-" + k, () => D.setStageStatus(S.ed, k, v)).catch(() => toast("Couldn't save – check the connection.", "bad")); } };
+    if (d.tstart) { begin(d.tstart, d.tchest, d.tev); if (L) goActive(L.key); vStage(view, ctx); return; }
+    if (d.tall && L) { for (const e of L.entries || []) if (attOf(e.eid) !== "Absent" && !T.allStates()[e.eid]) begin(e.eid, e.id, L.ev); goActive(L.key); vStage(view, ctx); return; }
+    if (d.tnext) { T.unlockAudio(); T.next(d.tnext); vStage(view, ctx); return; }
+    if (d.tfinish) { T.finish(d.tfinish); vStage(view, ctx); return; }
+    if (d.treset) { T.reset(d.treset); vStage(view, ctx); return; }
+    if (d.tsound) { T.setSound(!T.isSoundOn()); vStage(view, ctx); return; }
+    const hold = on => { view.dataset.keep = on ? "1" : ""; view._refresh = on ? () => {} : null; };   // don't redraw while times are being typed
+    if (d.tedit) { editTimes = d.tedit; hold(true); vStage(view, ctx); return; }
+    if (d.tcancel) { editTimes = null; hold(false); vStage(view, ctx); return; }
+    if (d.tdefault) { T.setPhases(d.tdefault, null); editTimes = null; hold(false); vStage(view, ctx); toast("Back to the Manual's times."); return; }
+    if (d.tsave) {
+      const ph = T.phasesFor(d.tsave).map((p, i) => ({ ...p,
+        label: (view.querySelector(`[data-tpl="${i}"]`).value || p.label).trim().slice(0, 40),
+        mins: Math.max(0.5, Math.min(240, Number(view.querySelector(`[data-tpm="${i}"]`).value) || p.mins)),
+        warn: Math.max(0, Math.min(60, Number(view.querySelector(`[data-tpw="${i}"]`).value) || 0)) }));
+      T.setPhases(d.tsave, ph); editTimes = null; hold(false); vStage(view, ctx); toast("Timer saved on this phone."); return;
     }
     if (d.eid !== undefined && d.att !== undefined) {
       const v = d.att || null; if (v) S.att.set(d.eid, { att: v }); else S.att.delete(d.eid);
