@@ -10,6 +10,7 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 $("#siteTitle").textContent = "My Kalamela"; $("#siteSub").textContent = "Participant portal";
 const db = getFirestore(initializeApp(FIREBASE_CONFIG));
 let meta = null, ed = null, status = new Map(), mine = null, chest = "";
+let turns = null;   // optional turns.json: each chest number's turn and estimated turn time (no names)
 
 const out = $("#out");
 const msg = (t, cls = "info") => { out.innerHTML = `<div class="banner ${cls}" style="display:block">${t}</div>`; };
@@ -21,6 +22,9 @@ async function boot() {
     const m = await getDoc(doc(db, "public", ed));
     if (!m.exists()) return msg("The schedule hasn't been published yet. Please check again closer to the Kalamela.");
     meta = m.data();
+    // Turn order is optional: if turns.json is missing or for another Kalamela day, the page works as before
+    fetch("turns.json", { cache: "no-cache" }).then(r => (r.ok ? r.json() : null))
+      .then(j => { if (j && j.items && j.date === meta.date) { turns = j.items; draw(); } }).catch(() => {});
     document.title = `My Kalamela · ${SITE_NAME} ${meta.name}`;
     $("#siteSub").textContent = `Participant portal\n${SITE_NAME} ${meta.name}`;
     $("#intro").textContent = `${meta.date ? new Date(meta.date + "T00:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : ""}${meta.venue ? " · " + meta.venue : ""}. Type the chest number on your admit card, or scan the QR code on it. This page updates by itself.`;
@@ -64,8 +68,12 @@ setInterval(() => { if (mine) draw(); }, 60000);
 function draw() {
   if (!meta || !mine) return;
   const items = new Map(meta.items.map(i => [i.key, i])), stages = new Map(meta.stages.map(s => [s.id, s]));
+  // this participant's own turn in an event: [turn, of, "HH:MM"] on a stage, or ["s", "HH:MM"] (suggested start for writing and art)
+  const T = i => (turns && turns[chest] && turns[chest][i.key]) || null;
+  const when = i => { const t = T(i); return t ? t[t.length - 1] : i.start || ""; };
+  const turnTxt = i => { const t = T(i); if (!t) return ""; return t[0] === "s" ? `suggested start ${t[1]}` : `your turn ${t[0]} of ${t[1]} · about ${t[2]}`; };
   const evs = mine.map(k => items.get(k)).filter(Boolean)
-    .sort((a, b) => (a.start || "99").localeCompare(b.start || "99") || (a.order || 0) - (b.order || 0));
+    .sort((a, b) => (when(a) || "99").localeCompare(when(b) || "99") || (a.order || 0) - (b.order || 0));
   const where = i => stages.get(i.stage) ? stages.get(i.stage).name : "Stage to be announced";
   // how many events on that stage are still to go before this one
   const ahead = i => meta.items.filter(x => x.stage === i.stage && x.order < i.order && stOf(x.key) === "pending").length + (meta.items.some(x => x.stage === i.stage && stOf(x.key) === "active" && x.key !== i.key) ? 1 : 0);
@@ -77,21 +85,21 @@ function draw() {
   else {
     const n = ahead(next), cur = nowOn(next), e = eta(next.start);
     top = `<div class="next"><div class="k">${IC.cal} Up next${e ? `<span class="eta">${esc(e)}</span>` : ""}</div><div class="ev">${esc(next.ev)} <span class="muted" style="font-size:15px;font-weight:500">${esc(next.grp)}</span></div>
-      <div class="go">Go to <b>${esc(where(next))}</b>${next.start ? ` · planned ${esc(next.start)}` : ""}</div>
+      <div class="go">Go to <b>${esc(where(next))}</b>${next.start ? ` · starts ${esc(next.start)}` : ""}</div>${turnTxt(next) ? `<div class="go" style="font-weight:700">${esc(turnTxt(next)[0].toUpperCase() + turnTxt(next).slice(1))}</div>` : ""}
       <div class="muted small">${stages.get(next.stage) ? (n === 0 ? "Yours is the next event there – please be ready." : `${n} event${n > 1 ? "s" : ""} before yours on this stage.`) + (cur ? ` Now on: ${esc(cur.ev)} (${esc(cur.grp)}).` : "") : "The stage will be announced."}</div></div>`;
   }
   const row = i => { const s = stOf(i.key), isNext = next && i.key === next.key && s === "pending";
     const cls = s === "active" ? "active" : s === "done" ? "done" : isNext ? "next" : "pending";
     const tag = s === "active" ? "On stage now" : s === "done" ? "Completed" : isNext ? "Up next" : "Upcoming";
     return `<div class="evrow ${cls}"><span class="st">${s === "done" ? IC.done : s === "active" ? IC.live : isNext ? IC.clock : IC.dot}</span>
-      <div><div class="t">${esc(i.ev)} <span class="muted" style="font-weight:500">· ${esc(i.grp)}</span></div><div class="s">${esc(tag)} · <b>${esc(where(i))}</b>${i.start ? " · " + esc(i.start) : ""}</div></div>
-      <span class="tag">${s === "pending" && i.start ? esc(i.start) : ""}</span></div>`; };
+      <div><div class="t">${esc(i.ev)} <span class="muted" style="font-weight:500">· ${esc(i.grp)}</span></div><div class="s">${esc(tag)} · <b>${esc(where(i))}</b>${i.start ? " · starts " + esc(i.start) : ""}${turnTxt(i) ? " · " + esc(turnTxt(i)) : ""}</div></div>
+      <span class="tag">${s === "pending" && when(i) ? esc(when(i)) : ""}</span></div>`; };
   out.innerHTML = `<div style="display:grid;gap:14px">
     <div class="mcard chestcard"><span class="av">${IC.user}</span><div><div class="small muted">Chest number</div><div class="no">${esc(chest)}</div></div><button class="btn" id="changeChest" type="button">Change</button></div>
     ${top}
     <div class="sec"><h2>My events (${evs.length})</h2><span class="small muted">Updates live</span></div>
     <div class="mcard evlist">${evs.map(row).join("")}</div>
-    <p class="small muted" style="margin:0">Times are planned times; stages can run early or late, so keep this page open. Stage and order are set by the Kalamela team.</p></div>`;
+    <p class="small muted" style="margin:0">Times are planned times; stages can run early or late, so keep this page open. Stage and order are set by the Kalamela team.${turns && turns[chest] ? " Your turn and its time are estimates: please reach the room early." : ""}</p></div>`;
   const change = $("#changeChest"); if (change) change.onclick = () => { mine = null; chest = ""; out.innerHTML = ""; $("#chest").value = ""; $("#chest").focus(); };
 }
 $("#f").onsubmit = e => { e.preventDefault(); const c = $("#chest").value.trim(); if (!/^\d{1,6}$/.test(c)) return msg("Type the chest number (digits only) from your admit card.", "warn"); if (ed) look(c); };
